@@ -10,6 +10,17 @@ import {
   X,
 } from 'lucide-react';
 import { api, setAuthToken } from './lib/api';
+import {
+  deleteAddressFromFirestore,
+  subscribeUserCloudActivity,
+  syncAccountSnapshotToFirestore,
+  syncAddressToFirestore,
+  syncCartItemToFirestore,
+  syncOrderToFirestore,
+  syncUserProfileToFirestore,
+  syncWishlistItemToFirestore,
+} from './lib/firestoreSync';
+import { useFirebase } from './components/FirebaseProvider';
 import { PRODUCTS, type Product } from './shared/catalog';
 import type {
   Address,
@@ -62,8 +73,11 @@ export default function App() {
   const [frozenModalOpen, setFrozenModalOpen] = useState(false);
   const [frozenAttentionTick, setFrozenAttentionTick] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
+  const { firebaseUser, authReady } = useFirebase();
 
   const isAccountFrozen = user?.accountStatus === 'frozen';
+  const activeFirebaseUid =
+    authReady && firebaseUser && firebaseUser.emailVerified ? firebaseUser.uid : null;
 
   async function syncCurrentUserStatus() {
     if (!user) return;
@@ -248,6 +262,25 @@ export default function App() {
     setNotifications(notifRes.notifications);
   }
 
+  useEffect(() => {
+    if (!activeFirebaseUid || !user || user.accountStatus === 'frozen') {
+      return;
+    }
+
+    void syncAccountSnapshotToFirestore(activeFirebaseUid, {
+      user,
+      addresses,
+      wishlist: wishlistEntries,
+      cart: cartItems,
+      orders,
+    });
+
+    const unsubscribe = subscribeUserCloudActivity(activeFirebaseUid);
+    return () => {
+      unsubscribe();
+    };
+  }, [activeFirebaseUid, user?.id]);
+
   async function handleAuthSuccess(loggedInUser: User, token: string) {
     setAuthToken(token);
     setUser(loggedInUser);
@@ -311,6 +344,9 @@ export default function App() {
 
     const res = await api.toggleWishlist(productId);
     setWishlistEntries(res.items);
+    if (activeFirebaseUid) {
+      await syncWishlistItemToFirestore(activeFirebaseUid, productId, res.wishlisted);
+    }
     showToast(res.wishlisted ? 'Saved to wishlist history' : 'Removed from wishlist history');
   }
 
@@ -327,6 +363,9 @@ export default function App() {
 
     const res = await api.addToWishlist(productId);
     setWishlistEntries(res.items);
+    if (activeFirebaseUid) {
+      await syncWishlistItemToFirestore(activeFirebaseUid, productId, true);
+    }
     showToast('Added to wishlist history');
   }
 
@@ -353,6 +392,9 @@ export default function App() {
 
     const res = await api.setCartItem(product.id, nextQty);
     setCartItems(res.items);
+    if (activeFirebaseUid) {
+      await syncCartItemToFirestore(activeFirebaseUid, product.id, nextQty);
+    }
     showToast(`Added ${product.title} to cart`);
     if (redirectToCart) {
       navigateTo('cart');
@@ -369,8 +411,12 @@ export default function App() {
       return;
     }
 
-    const res = await api.setCartItem(productId, Math.max(0, quantity));
+    const boundedQty = Math.max(0, quantity);
+    const res = await api.setCartItem(productId, boundedQty);
     setCartItems(res.items);
+    if (activeFirebaseUid) {
+      await syncCartItemToFirestore(activeFirebaseUid, productId, boundedQty);
+    }
   }
 
   async function handleClearCart() {
@@ -379,8 +425,14 @@ export default function App() {
       showToast('Cart cleared');
       return;
     }
+    const previousItems = [...cartItems];
     await api.clearCart();
     setCartItems([]);
+    if (activeFirebaseUid) {
+      for (const item of previousItems) {
+        await syncCartItemToFirestore(activeFirebaseUid, item.productId, 0);
+      }
+    }
     showToast('Cart cleared');
   }
 
@@ -397,6 +449,9 @@ export default function App() {
     const res = await api.createAddress(payload);
     const refreshed = await api.getAddresses();
     setAddresses(refreshed.addresses);
+    if (activeFirebaseUid) {
+      await syncAddressToFirestore(activeFirebaseUid, res.address);
+    }
     showToast('Delivery address saved');
     return res.address;
   }
@@ -405,6 +460,11 @@ export default function App() {
     await api.setDefaultAddress(id);
     const refreshed = await api.getAddresses();
     setAddresses(refreshed.addresses);
+    if (activeFirebaseUid) {
+      for (const addr of refreshed.addresses) {
+        await syncAddressToFirestore(activeFirebaseUid, addr);
+      }
+    }
     showToast('Default address updated');
   }
 
@@ -412,6 +472,9 @@ export default function App() {
     await api.deleteAddress(id);
     const refreshed = await api.getAddresses();
     setAddresses(refreshed.addresses);
+    if (activeFirebaseUid) {
+      await deleteAddressFromFirestore(activeFirebaseUid, id);
+    }
     showToast('Address removed');
   }
 
@@ -422,6 +485,9 @@ export default function App() {
   }) {
     const res = await api.updateProfile(payload);
     setUser(res.user);
+    if (activeFirebaseUid) {
+      await syncUserProfileToFirestore(activeFirebaseUid, res.user);
+    }
     showToast('Profile saved');
   }
 
@@ -430,10 +496,17 @@ export default function App() {
     shippingAddress: string;
     paymentMethod: string;
   }) {
+    const previousCart = [...cartItems];
     const res = await api.createOrder(payload);
     setOrders((prev) => [res.order, ...prev]);
     setActiveOrder(res.order);
     setCartItems([]);
+    if (activeFirebaseUid) {
+      await syncOrderToFirestore(activeFirebaseUid, res.order);
+      for (const item of previousCart) {
+        await syncCartItemToFirestore(activeFirebaseUid, item.productId, 0);
+      }
+    }
     const notifRes = await api.getNotifications();
     setNotifications(notifRes.notifications);
     setView('track-order');
@@ -444,6 +517,9 @@ export default function App() {
     const res = await api.advanceOrder(orderId);
     setOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
     setActiveOrder(res.order);
+    if (activeFirebaseUid) {
+      await syncOrderToFirestore(activeFirebaseUid, res.order);
+    }
     showToast(`Order status updated to ${res.order.status}`);
   }
 

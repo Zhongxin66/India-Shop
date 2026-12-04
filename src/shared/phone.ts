@@ -5,7 +5,9 @@ const INDIA_TEN_DIGIT_REGEX = /^[6-9]\d{9}$/;
  * (handles pasted +91, 91, 0 prefixes, spaces, hyphens, and parentheses).
  */
 export function extractIndianMobileDigits(input: string): string {
-  const digits = input.replace(/\D/g, '');
+  const trimmed = input.trim();
+  const withoutPlus91 = trimmed.startsWith('+91') ? trimmed.slice(3) : trimmed;
+  const digits = withoutPlus91.replace(/\D/g, '');
   if (digits.length === 12 && digits.startsWith('91')) {
     return digits.slice(2);
   }

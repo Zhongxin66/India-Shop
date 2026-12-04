@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { AdminPortalApp } from './components/AdminPortalApp.tsx';
+import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import { FirebaseProvider } from './components/FirebaseProvider.tsx';
 import './index.css';
 
 function isAdminLocation(): boolean {
@@ -40,4 +42,10 @@ function RootRouter() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<RootRouter />);
+createRoot(document.getElementById('root')!).render(
+  <ErrorBoundary>
+    <FirebaseProvider>
+      <RootRouter />
+    </FirebaseProvider>
+  </ErrorBoundary>
+);

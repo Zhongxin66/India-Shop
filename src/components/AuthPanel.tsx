@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { Eye, EyeOff, Lock, Phone } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, Lock, Phone } from 'lucide-react';
 import { api, setAuthToken } from '../lib/api';
 import { extractIndianMobileDigits, normalizeIndianPhone } from '../shared/phone';
 import type { User } from '../types';
 import { KalaKartLotusLogo } from './ArtisanalArtwork';
+
+const DEFAULT_INVITATION_CODE = '91168IN';
 
 interface AuthPanelProps {
   initialMode?: 'login' | 'register';
@@ -23,6 +25,7 @@ export function AuthPanel({
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
   const [phoneDigits, setPhoneDigits] = useState('');
   const [password, setPassword] = useState('');
+  const [invitationCode, setInvitationCode] = useState(DEFAULT_INVITATION_CODE);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -48,11 +51,21 @@ export function AuthPanel({
       return;
     }
 
+    const trimmedInvitationCode = invitationCode.trim();
+    if (mode === 'register' && trimmedInvitationCode !== DEFAULT_INVITATION_CODE) {
+      setError('Invalid invitation code. Please enter a valid invitation code to register.');
+      return;
+    }
+
     setLoading(true);
     try {
       const response =
         mode === 'register'
-          ? await api.register({ phone: normalizedPhone, password })
+          ? await api.register({
+              phone: normalizedPhone,
+              password,
+              invitationCode: trimmedInvitationCode,
+            })
           : await api.login({ phone: normalizedPhone, password });
 
       setAuthToken(response.token);
@@ -102,6 +115,9 @@ export function AuthPanel({
           onClick={() => {
             setMode('register');
             setError(null);
+            if (!invitationCode.trim()) {
+              setInvitationCode(DEFAULT_INVITATION_CODE);
+            }
           }}
           className={`min-h-[42px] rounded-lg text-sm font-semibold transition-colors whitespace-nowrap ${
             mode === 'register'
@@ -128,7 +144,7 @@ export function AuthPanel({
             htmlFor="auth-phone"
             className="block text-xs font-semibold text-[#5A423B] mb-1.5"
           >
-            India Mobile Number
+            Phone Number
           </label>
           <div className="flex items-stretch rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] focus-within:ring-2 focus-within:ring-[#6B1A1E]/25 focus-within:border-[#6B1A1E] overflow-hidden">
             <div className="flex items-center gap-1.5 px-3 bg-[#F3E9DC] border-r border-[#DFD0C0] text-xs sm:text-sm font-semibold text-[#5A423B] shrink-0 tabular-nums select-none">
@@ -141,7 +157,7 @@ export function AuthPanel({
               inputMode="numeric"
               autoComplete="tel-national"
               required
-              maxLength={14}
+              maxLength={20}
               value={phoneDigits}
               onChange={(e) => handlePhoneChange(e.target.value)}
               placeholder="9876543210"
@@ -149,7 +165,7 @@ export function AuthPanel({
             />
           </div>
           <p className="mt-1 text-[11px] text-[#76615A]">
-            Enter a 10-digit Indian mobile number (starts with 6, 7, 8, or 9).
+            Enter your 10-digit Indian phone number (starts with 6, 7, 8, or 9).
           </p>
         </div>
 
@@ -184,6 +200,33 @@ export function AuthPanel({
             </button>
           </div>
         </div>
+
+        {mode === 'register' && (
+          <div>
+            <label
+              htmlFor="auth-invitation-code"
+              className="block text-xs font-semibold text-[#5A423B] mb-1.5"
+            >
+              Invitation Code
+            </label>
+            <div className="relative">
+              <KeyRound className="w-4 h-4 text-[#8C746C] absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                id="auth-invitation-code"
+                type="text"
+                required
+                maxLength={32}
+                value={invitationCode}
+                onChange={(e) => setInvitationCode(e.target.value)}
+                placeholder={DEFAULT_INVITATION_CODE}
+                className="w-full min-h-[46px] pl-10 pr-4 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm sm:text-base text-[#1F1614] tracking-wide focus:outline-none focus:ring-2 focus:ring-[#6B1A1E]/25 focus:border-[#6B1A1E]"
+              />
+            </div>
+            <p className="mt-1 text-[11px] text-[#76615A]">
+              Required invitation code for account registration.
+            </p>
+          </div>
+        )}
 
         <button
           type="submit"

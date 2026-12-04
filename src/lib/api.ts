@@ -71,7 +71,12 @@ export const api = {
     return apiRequest<{ products: Product[] }>('/api/catalog');
   },
 
-  register(payload: { phone: string; password: string; name?: string }) {
+  register(payload: {
+    phone: string;
+    password: string;
+    invitationCode: string;
+    name?: string;
+  }) {
     return apiRequest<{ token: string; user: User }>('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify(payload),

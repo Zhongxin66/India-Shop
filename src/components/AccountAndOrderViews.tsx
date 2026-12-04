@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Check,
   ChevronRight,
+  Cloud,
   Crown,
   Edit3,
   Heart,
@@ -31,6 +32,7 @@ import {
   ProductMedia,
 } from './ArtisanalArtwork';
 import { AuthPanel } from './AuthPanel';
+import { useFirebase } from './FirebaseProvider';
 
 const TRACK_STAGES = ['Order Placed', 'Packed', 'Shipped', 'Delivered'] as const;
 
@@ -246,6 +248,37 @@ export function ProfileView({
   const [newPostal, setNewPostal] = useState('');
   const [newPhone, setNewPhone] = useState(user?.phone ?? '');
   const [savingAddress, setSavingAddress] = useState(false);
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const { firebaseUser, signInWithGoogle, signOutFirebase } = useFirebase();
+
+  async function handleConnectCloudSync() {
+    setCloudError(null);
+    setCloudBusy(true);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      setCloudError(
+        err instanceof Error ? err.message : 'Unable to connect Google cloud backup.'
+      );
+    } finally {
+      setCloudBusy(false);
+    }
+  }
+
+  async function handleDisconnectCloudSync() {
+    setCloudError(null);
+    setCloudBusy(true);
+    try {
+      await signOutFirebase();
+    } catch (err) {
+      setCloudError(
+        err instanceof Error ? err.message : 'Unable to disconnect cloud backup.'
+      );
+    } finally {
+      setCloudBusy(false);
+    }
+  }
 
   if (!user) {
     return (
@@ -532,6 +565,51 @@ export function ProfileView({
               </div>
             </button>
           </section>
+
+          {/* Firebase Cloud Backup & Sync */}
+          <section className="bg-white rounded-3xl border border-[#E7DACB] p-5 sm:p-6 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#F8F1E8] flex items-center justify-center shrink-0">
+                  <Cloud className="w-5 h-5 text-[#6B1A1E]" />
+                </div>
+                <div>
+                  <h3 className="text-sm sm:text-base font-semibold text-[#1F1614]">
+                    Cloud Backup
+                  </h3>
+                  <p className="text-xs text-[#76615A] mt-0.5">
+                    {firebaseUser
+                      ? `Synced with ${firebaseUser.email || firebaseUser.displayName || 'Google Account'}`
+                      : 'Back up your addresses, wishlist, and orders with Firebase.'}
+                  </p>
+                </div>
+              </div>
+              {firebaseUser ? (
+                <button
+                  type="button"
+                  disabled={cloudBusy}
+                  onClick={handleDisconnectCloudSync}
+                  className="min-h-[42px] px-4 rounded-xl border border-[#DFD0C0] hover:bg-[#FAF4EC] disabled:opacity-60 text-xs sm:text-sm font-semibold text-[#5A423B] transition-colors shrink-0"
+                >
+                  {cloudBusy ? 'Disconnecting...' : 'Disconnect'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={cloudBusy}
+                  onClick={handleConnectCloudSync}
+                  className="min-h-[42px] px-4 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] disabled:opacity-60 text-xs sm:text-sm font-semibold text-white transition-colors shrink-0"
+                >
+                  {cloudBusy ? 'Connecting...' : 'Connect Google Backup'}
+                </button>
+              )}
+            </div>
+            {cloudError && (
+              <p role="alert" className="text-xs text-[#8A1C1C]">
+                {cloudError}
+              </p>
+            )}
+          </section>
         </div>
       )}
 
@@ -568,7 +646,7 @@ export function ProfileView({
           </div>
           <div>
             <label className="block text-xs font-semibold text-[#5A423B] mb-1.5">
-              India Mobile Number
+              Phone Number
             </label>
             <div className="flex items-stretch rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] focus-within:ring-2 focus-within:ring-[#6B1A1E]/25 focus-within:border-[#6B1A1E] overflow-hidden">
               <div className="flex items-center gap-1.5 px-3 bg-[#F3E9DC] border-r border-[#DFD0C0] text-xs sm:text-sm font-semibold text-[#5A423B] shrink-0 tabular-nums select-none">
@@ -579,7 +657,7 @@ export function ProfileView({
                 type="tel"
                 inputMode="numeric"
                 required
-                maxLength={14}
+                maxLength={20}
                 value={editPhoneDigits}
                 onChange={(e) => setEditPhoneDigits(extractIndianMobileDigits(e.target.value))}
                 placeholder="9876543210"

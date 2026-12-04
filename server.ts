@@ -22,7 +22,24 @@ import { normalizeIndianPhone } from './src/shared/phone.ts';
 
 dotenv.config();
 
-const PORT = Number(process.env.PORT) || 3000;
+function resolveServerPort(): number {
+  const portFlagIndex = process.argv.indexOf('--port');
+  if (portFlagIndex !== -1 && process.argv[portFlagIndex + 1]) {
+    const cliPort = Number(process.argv[portFlagIndex + 1]);
+    if (Number.isInteger(cliPort) && cliPort > 0) return cliPort;
+  }
+
+  const envPort = Number(process.env.PORT);
+  const nginxPort = Number(process.env.NGINX_PORT);
+  if (Number.isInteger(envPort) && envPort > 0 && envPort !== nginxPort) {
+    return envPort;
+  }
+
+  const defaultPort = Number(process.env.DEFAULT_APP_PORT);
+  return Number.isInteger(defaultPort) && defaultPort > 0 ? defaultPort : 3000;
+}
+
+const PORT = resolveServerPort();
 const ALLOWED_PAYMENT_METHODS = new Set([
   'UPI (Google Pay)',
   'Credit / Debit Card',
@@ -30,6 +47,7 @@ const ALLOWED_PAYMENT_METHODS = new Set([
   'Cash on Delivery',
 ]);
 const ORDER_STEPS = ['Order Placed', 'Packed', 'Shipped', 'Delivered'] as const;
+const REQUIRED_INVITATION_CODE = '91168IN';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -92,11 +110,12 @@ app.get('/api/catalog', (req, res) => {
   });
 });
 
-// Register (India Phone Number + Password, no email input, duplicate phone prevented)
+// Register (India Phone Number + Password + Invitation Code, duplicate phone prevented)
 app.post('/api/auth/register', (req, res) => {
   const rawName = cleanText(req.body?.name, 80);
   const normalizedPhone = normalizeIndianPhone(req.body?.phone);
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const invitationCode = cleanText(req.body?.invitationCode, 32);
 
   if (!normalizedPhone) {
     res.status(400).json({
@@ -106,6 +125,12 @@ app.post('/api/auth/register', (req, res) => {
   }
   if (password.length < 6 || password.length > 128) {
     res.status(400).json({ error: 'Password must be between 6 and 128 characters.' });
+    return;
+  }
+  if (!invitationCode || invitationCode !== REQUIRED_INVITATION_CODE) {
+    res.status(400).json({
+      error: 'Invalid invitation code. Please enter a valid invitation code to register.',
+    });
     return;
   }
 
@@ -836,12 +861,26 @@ async function startServer() {
   });
 
   if (!isProd) {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
+    const disableHmr = process.env.DISABLE_HMR === 'true';
+    const viteReady = import('vite').then(({ createServer: createViteServer }) =>
+      createViteServer({
+        server: {
+          middlewareMode: true,
+          hmr: !disableHmr,
+          ws: disableHmr ? false : undefined,
+        },
+        appType: 'spa',
+      })
+    );
+
+    app.use(async (req, res, next) => {
+      try {
+        const vite = await viteReady;
+        vite.middlewares(req, res, next);
+      } catch (err) {
+        next(err);
+      }
     });
-    app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
@@ -855,8 +894,13 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`KalaKart server listening on http://0.0.0.0:${PORT}`);
+  });
+
+  server.on('error', (err) => {
+    console.error('Failed to start KalaKart server:', err);
+    process.exit(1);
   });
 }
 
