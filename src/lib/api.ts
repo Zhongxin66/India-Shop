@@ -1,0 +1,368 @@
+import type { Product } from '../shared/catalog';
+import type {
+  Address,
+  AdminAddressRecord,
+  AdminUserRecord,
+  AppNotification,
+  CartItem,
+  Order,
+  TrackingPointPhoto,
+  User,
+  WishlistEntry,
+} from '../types';
+
+let inMemoryToken: string | null = null;
+let inMemoryAdminToken: string | null = null;
+
+export function setAuthToken(token: string | null): void {
+  inMemoryToken = token;
+}
+
+export function getAuthToken(): string | null {
+  return inMemoryToken;
+}
+
+export function setAdminToken(token: string | null): void {
+  inMemoryAdminToken = token;
+}
+
+export function getAdminToken(): string | null {
+  return inMemoryAdminToken;
+}
+
+async function apiRequest<T>(
+  path: string,
+  options: RequestInit = {},
+  useAdminToken = false
+): Promise<T> {
+  const headers = new Headers(options.headers);
+  if (!headers.has('Content-Type') && options.body) {
+    headers.set('Content-Type', 'application/json');
+  }
+  const activeToken = useAdminToken ? inMemoryAdminToken : inMemoryToken;
+  if (activeToken) {
+    headers.set('Authorization', `Bearer ${activeToken}`);
+  }
+
+  const response = await fetch(path, {
+    ...options,
+    headers,
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const message =
+      typeof data?.error === 'string'
+        ? data.error
+        : `Request failed (${response.status})`;
+    const err = new Error(message) as Error & { status?: number; code?: string };
+    err.status = response.status;
+    if (typeof data?.code === 'string') {
+      err.code = data.code;
+    }
+    throw err;
+  }
+
+  return data as T;
+}
+
+export const api = {
+  getCatalog() {
+    return apiRequest<{ products: Product[] }>('/api/catalog');
+  },
+
+  register(payload: { phone: string; password: string; name?: string }) {
+    return apiRequest<{ token: string; user: User }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  login(payload: { phone: string; password: string }) {
+    return apiRequest<{ token: string; user: User }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getProfile() {
+    return apiRequest<{ user: User }>('/api/auth/me');
+  },
+
+  updateProfile(payload: {
+    name?: string;
+    phone?: string;
+    defaultPaymentMethod?: string;
+  }) {
+    return apiRequest<{ user: User }>('/api/auth/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getAddresses() {
+    return apiRequest<{ addresses: Address[] }>('/api/addresses');
+  },
+
+  createAddress(payload: Omit<Address, 'id'>) {
+    return apiRequest<{ address: Address }>('/api/addresses', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  setDefaultAddress(id: string) {
+    return apiRequest<{ ok: boolean }>(`/api/addresses/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ isDefault: true }),
+    });
+  },
+
+  deleteAddress(id: string) {
+    return apiRequest<{ ok: boolean }>(`/api/addresses/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  getWishlist() {
+    return apiRequest<{ productIds: string[]; items: WishlistEntry[] }>('/api/wishlist');
+  },
+
+  toggleWishlist(productId: string) {
+    return apiRequest<{
+      wishlisted: boolean;
+      productIds: string[];
+      items: WishlistEntry[];
+    }>('/api/wishlist/toggle', {
+      method: 'POST',
+      body: JSON.stringify({ productId }),
+    });
+  },
+
+  addToWishlist(productId: string) {
+    return apiRequest<{
+      wishlisted: boolean;
+      productIds: string[];
+      items: WishlistEntry[];
+    }>('/api/wishlist/add', {
+      method: 'POST',
+      body: JSON.stringify({ productId }),
+    });
+  },
+
+  getCart() {
+    return apiRequest<{ items: CartItem[] }>('/api/cart');
+  },
+
+  setCartItem(productId: string, quantity: number) {
+    return apiRequest<{ items: CartItem[] }>('/api/cart/item', {
+      method: 'PUT',
+      body: JSON.stringify({ productId, quantity }),
+    });
+  },
+
+  syncCart(items: CartItem[]) {
+    return apiRequest<{ items: CartItem[] }>('/api/cart/sync', {
+      method: 'POST',
+      body: JSON.stringify({ items }),
+    });
+  },
+
+  clearCart() {
+    return apiRequest<{ items: CartItem[] }>('/api/cart', {
+      method: 'DELETE',
+    });
+  },
+
+  getOrders() {
+    return apiRequest<{ orders: Order[] }>('/api/orders');
+  },
+
+  createOrder(payload: {
+    shippingName: string;
+    shippingAddress: string;
+    paymentMethod: string;
+  }) {
+    return apiRequest<{ order: Order }>('/api/orders', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  advanceOrder(orderId: string) {
+    return apiRequest<{ order: Order }>(
+      `/api/orders/${encodeURIComponent(orderId)}/advance`,
+      { method: 'POST' }
+    );
+  },
+
+  getNotifications() {
+    return apiRequest<{ notifications: AppNotification[] }>('/api/notifications');
+  },
+
+  markNotificationsRead() {
+    return apiRequest<{ ok: boolean }>('/api/notifications/read-all', {
+      method: 'POST',
+    });
+  },
+
+  claimCommission(items: CartItem[]) {
+    return apiRequest<{ commissionEarned: number; user: User }>(
+      '/api/auth/claim-commission',
+      {
+        method: 'POST',
+        body: JSON.stringify({ items }),
+      }
+    );
+  },
+
+  // Admin endpoints
+  adminStatus() {
+    return apiRequest<{ initialized: boolean; usesEnvPasscode: boolean }>(
+      '/api/admin/status'
+    );
+  },
+
+  adminSetup(passcode: string) {
+    return apiRequest<{ token: string; role: 'admin' }>('/api/admin/setup', {
+      method: 'POST',
+      body: JSON.stringify({ passcode }),
+    });
+  },
+
+  adminLogin(passcode: string) {
+    return apiRequest<{ token: string; role: 'admin' }>('/api/admin/login', {
+      method: 'POST',
+      body: JSON.stringify({ passcode }),
+    });
+  },
+
+  adminGetUsers(q = '') {
+    const qs = q.trim() ? `?q=${encodeURIComponent(q.trim())}` : '';
+    return apiRequest<{ users: AdminUserRecord[] }>(
+      `/api/admin/users${qs}`,
+      {},
+      true
+    );
+  },
+
+  adminUpdateUser(
+    id: string,
+    payload: {
+      name: string;
+      email?: string;
+      phone: string;
+      vipLevel: string;
+      creditScore: number;
+      accountStatus: 'active' | 'frozen';
+      balanceAction?: 'add' | 'deduct';
+      balanceAmount?: number;
+      newPassword?: string;
+    }
+  ) {
+    return apiRequest<{ user: AdminUserRecord }>(
+      `/api/admin/users/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+      true
+    );
+  },
+
+  adminGetProducts() {
+    return apiRequest<{ products: Product[] }>('/api/admin/products', {}, true);
+  },
+
+  adminCreateProduct(payload: {
+    code: string;
+    title: string;
+    category: string;
+    price: number;
+    originalPrice?: number | null;
+    discountLabel?: string;
+    artisan: string;
+    origin: string;
+    description: string;
+    materials: string;
+    dimensions: string;
+    featured: boolean;
+    wishlistOnly?: boolean;
+    image?: string;
+  }) {
+    return apiRequest<{ product: Product }>(
+      '/api/admin/products',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      true
+    );
+  },
+
+  adminUpdateProduct(
+    id: string,
+    payload: {
+      code: string;
+      title: string;
+      category: string;
+      price: number;
+      originalPrice?: number | null;
+      discountLabel?: string;
+      artisan: string;
+      origin: string;
+      description: string;
+      materials: string;
+      dimensions: string;
+      featured: boolean;
+      wishlistOnly?: boolean;
+      image?: string;
+    }
+  ) {
+    return apiRequest<{ product: Product }>(
+      `/api/admin/products/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+      true
+    );
+  },
+
+  adminGetAddresses(q = '') {
+    const qs = q.trim() ? `?q=${encodeURIComponent(q.trim())}` : '';
+    return apiRequest<{ addresses: AdminAddressRecord[] }>(
+      `/api/admin/addresses${qs}`,
+      {},
+      true
+    );
+  },
+
+  adminGetTrackingPhotos() {
+    return apiRequest<{ photos: TrackingPointPhoto[] }>(
+      '/api/admin/tracking-photos',
+      {},
+      true
+    );
+  },
+
+  adminGenerateTrackingPhoto(
+    addressId: string,
+    payload: {
+      checkpointStage: string;
+      trackingCode?: string;
+      courierName?: string;
+      productTitle?: string;
+    }
+  ) {
+    return apiRequest<{ photo: TrackingPointPhoto }>(
+      `/api/admin/addresses/${encodeURIComponent(addressId)}/tracking-photo`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      true
+    );
+  },
+};
+

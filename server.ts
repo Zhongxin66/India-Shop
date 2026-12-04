@@ -1,0 +1,866 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import dotenv from 'dotenv';
+import express from 'express';
+import {
+  hashPassword,
+  requireAuth,
+  requireTokenUser,
+  signAuthToken,
+  verifyPassword,
+} from './server/auth.ts';
+import {
+  adminRouter,
+  getProductFromDb,
+  listAllProductsFromDb,
+} from './server/adminRoutes.ts';
+import type { AuthedRequest } from './server/auth.ts';
+import { db } from './server/db.ts';
+import { CATEGORIES, calculateShipping } from './src/shared/catalog.ts';
+import { normalizeIndianPhone } from './src/shared/phone.ts';
+
+dotenv.config();
+
+const PORT = Number(process.env.PORT) || 3000;
+const ALLOWED_PAYMENT_METHODS = new Set([
+  'UPI (Google Pay)',
+  'Credit / Debit Card',
+  'NetBanking',
+  'Cash on Delivery',
+]);
+const ORDER_STEPS = ['Order Placed', 'Packed', 'Shipped', 'Delivered'] as const;
+
+const app = express();
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.use(express.json({ limit: '256kb' }));
+
+function cleanText(value: unknown, maxLen: number): string {
+  if (typeof value !== 'string') return '';
+  return value.trim().slice(0, maxLen);
+}
+
+function formatExpectedDelivery(daysFromNow: number): string {
+  const target = new Date(Date.now() + daysFromNow * 24 * 60 * 60 * 1000);
+  return target.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
+// Admin routes
+app.use('/api/admin', adminRouter);
+
+// Health check (verifies API + SQLite database connectivity)
+app.get('/api/health', (_req, res) => {
+  try {
+    db.prepare('SELECT 1 AS ok').get();
+    res.json({ ok: true, database: 'connected' });
+  } catch {
+    res.status(500).json({ ok: false, database: 'error' });
+  }
+});
+
+// Public Catalog
+app.get('/api/catalog', (req, res) => {
+  const q = cleanText(req.query.q, 80).toLowerCase();
+  const category = cleanText(req.query.category, 40);
+
+  const allProducts = listAllProductsFromDb();
+  const filtered =
+    !q && !category
+      ? allProducts
+      : allProducts.filter((product) => {
+          if (product.wishlistOnly) return false;
+          const matchesCategory =
+            !category || category === 'All' || product.category === category;
+          const matchesQuery =
+            !q ||
+            product.code.toLowerCase().includes(q) ||
+            product.title.toLowerCase().includes(q) ||
+            product.category.toLowerCase().includes(q) ||
+            product.artisan.toLowerCase().includes(q) ||
+            product.origin.toLowerCase().includes(q);
+          return matchesCategory && matchesQuery;
+        });
+
+  res.json({
+    categories: CATEGORIES,
+    products: filtered,
+  });
+});
+
+// Register (India Phone Number + Password, no email input, duplicate phone prevented)
+app.post('/api/auth/register', (req, res) => {
+  const rawName = cleanText(req.body?.name, 80);
+  const normalizedPhone = normalizeIndianPhone(req.body?.phone);
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+  if (!normalizedPhone) {
+    res.status(400).json({
+      error: 'Please enter a valid 10-digit Indian mobile number (starting with 6, 7, 8, or 9).',
+    });
+    return;
+  }
+  if (password.length < 6 || password.length > 128) {
+    res.status(400).json({ error: 'Password must be between 6 and 128 characters.' });
+    return;
+  }
+
+  const existing = db
+    .prepare('SELECT id FROM users WHERE phone = ?')
+    .get(normalizedPhone);
+  if (existing) {
+    res.status(409).json({
+      error: 'This phone number is already registered. Please sign in instead.',
+    });
+    return;
+  }
+
+  const name =
+    rawName.length >= 2
+      ? rawName
+      : `Member ${normalizedPhone.slice(-4)}`;
+  const userId = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const passwordHash = hashPassword(password);
+
+  try {
+    db.prepare(
+      `INSERT INTO users (id, name, email, phone, password_hash, default_payment_method, created_at)
+       VALUES (?, ?, '', ?, ?, 'UPI (Google Pay)', ?)`
+    ).run(userId, name, normalizedPhone, passwordHash, now);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.includes('UNIQUE') || msg.includes('constraint')) {
+      res.status(409).json({
+        error: 'This phone number is already registered. Please sign in instead.',
+      });
+      return;
+    }
+    throw err;
+  }
+
+  db.prepare(
+    `INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
+     VALUES (?, ?, ?, ?, 0, ?)`
+  ).run(
+    crypto.randomUUID(),
+    userId,
+    'Welcome to KalaKart',
+    'Your account is ready. Explore handcrafted treasures directly from Indian artisan guilds.',
+    now
+  );
+
+  const token = signAuthToken(userId, normalizedPhone);
+  res.status(201).json({
+    token,
+    user: {
+      id: userId,
+      name,
+      email: '',
+      phone: normalizedPhone,
+      defaultPaymentMethod: 'UPI (Google Pay)',
+      vipLevel: 'VIP 1',
+      creditScore: 100,
+      balance: 0,
+      accountStatus: 'active',
+      createdAt: now,
+    },
+  });
+});
+
+// Login (India Phone Number + Password)
+app.post('/api/auth/login', (req, res) => {
+  const normalizedPhone = normalizeIndianPhone(req.body?.phone);
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+  if (!normalizedPhone || !password) {
+    res.status(400).json({
+      error: 'Please enter a valid Indian phone number and password.',
+    });
+    return;
+  }
+
+  const row = db
+    .prepare(
+      `SELECT id, name, email, phone, password_hash, default_payment_method, vip_level, credit_score, balance, account_status, created_at
+       FROM users WHERE phone = ?`
+    )
+    .get(normalizedPhone) as
+    | {
+        id: string;
+        name: string;
+        email: string;
+        phone: string;
+        password_hash: string;
+        default_payment_method: string;
+        vip_level: string;
+        credit_score: number;
+        balance: number;
+        account_status: string;
+        created_at: string;
+      }
+    | undefined;
+
+  if (!row || !verifyPassword(password, row.password_hash)) {
+    res.status(401).json({ error: 'Invalid phone number or password.' });
+    return;
+  }
+
+  const accountStatus = row.account_status === 'frozen' ? 'frozen' : 'active';
+  const token = signAuthToken(row.id, row.phone);
+  res.json({
+    token,
+    user: {
+      id: row.id,
+      name: row.name,
+      email: row.email ?? '',
+      phone: row.phone,
+      defaultPaymentMethod: row.default_payment_method,
+      vipLevel: row.vip_level ?? 'VIP 1',
+      creditScore: typeof row.credit_score === 'number' ? row.credit_score : 100,
+      balance: typeof row.balance === 'number' ? row.balance : 0,
+      accountStatus,
+      createdAt: row.created_at,
+    },
+  });
+});
+
+// Current Profile (allows signed-in client to observe active/frozen status)
+app.get('/api/auth/me', requireTokenUser, (req: AuthedRequest, res) => {
+  res.json({ user: req.authUser });
+});
+
+app.patch('/api/auth/profile', requireAuth, (req: AuthedRequest, res) => {
+  const user = req.authUser!;
+  const name = cleanText(req.body?.name, 80) || user.name;
+  let phone = user.phone;
+  if (req.body?.phone !== undefined) {
+    const normalized = normalizeIndianPhone(req.body.phone);
+    if (!normalized) {
+      res.status(400).json({
+        error: 'Please enter a valid 10-digit Indian mobile number (starting with 6, 7, 8, or 9).',
+      });
+      return;
+    }
+    const existingPhoneOwner = db
+      .prepare('SELECT id FROM users WHERE phone = ? AND id != ?')
+      .get(normalized, user.id);
+    if (existingPhoneOwner) {
+      res.status(409).json({
+        error: 'This phone number is already registered to another account.',
+      });
+      return;
+    }
+    phone = normalized;
+  }
+
+  const payment =
+    req.body?.defaultPaymentMethod !== undefined
+      ? cleanText(req.body.defaultPaymentMethod, 40)
+      : user.defaultPaymentMethod;
+
+  if (name.length < 2) {
+    res.status(400).json({ error: 'Name must be at least 2 characters.' });
+    return;
+  }
+  if (!ALLOWED_PAYMENT_METHODS.has(payment)) {
+    res.status(400).json({ error: 'Unsupported payment method selected.' });
+    return;
+  }
+
+  db.prepare(
+    `UPDATE users SET name = ?, phone = ?, default_payment_method = ? WHERE id = ?`
+  ).run(name, phone, payment, user.id);
+
+  res.json({
+    user: {
+      ...user,
+      name,
+      phone,
+      defaultPaymentMethod: payment,
+    },
+  });
+});
+
+// Claim 30% order commission into user balance
+app.post('/api/auth/claim-commission', requireAuth, (req: AuthedRequest, res) => {
+  const userId = req.authUser!.id;
+  const incoming = Array.isArray(req.body?.items) ? req.body.items : [];
+  let subtotal = 0;
+
+  for (const entry of incoming) {
+    const productId = cleanText(entry?.productId, 80);
+    const qty = Number(entry?.quantity);
+    const product = getProductFromDb(productId);
+    if (!product || !Number.isInteger(qty) || qty <= 0 || qty > 50) continue;
+    subtotal += product.price * qty;
+  }
+
+  if (subtotal <= 0) {
+    res.status(400).json({ error: 'No valid products found for commission.' });
+    return;
+  }
+
+  const commissionEarned = Math.round(subtotal * 0.3 * 100) / 100;
+  const nextBalance = Math.round((req.authUser!.balance + commissionEarned) * 100) / 100;
+
+  db.prepare('UPDATE users SET balance = ? WHERE id = ?').run(nextBalance, userId);
+  db.prepare('DELETE FROM cart_items WHERE user_id = ?').run(userId);
+  db.prepare(
+    `INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
+     VALUES (?, ?, ?, ?, 0, ?)`
+  ).run(
+    crypto.randomUUID(),
+    userId,
+    '30% Commission Credited',
+    `₹${commissionEarned.toLocaleString('en-IN')} was added to your KalaKart balance.`,
+    new Date().toISOString()
+  );
+
+  res.json({
+    commissionEarned,
+    user: {
+      ...req.authUser!,
+      balance: nextBalance,
+    },
+  });
+});
+
+// Addresses
+app.get('/api/addresses', requireAuth, (req: AuthedRequest, res) => {
+  const rows = db
+    .prepare(
+      `SELECT id, label, recipient_name, street, city, postal_code, phone, is_default
+       FROM addresses WHERE user_id = ? ORDER BY is_default DESC, created_at DESC`
+    )
+    .all(req.authUser!.id) as Array<{
+    id: string;
+    label: string;
+    recipient_name: string;
+    street: string;
+    city: string;
+    postal_code: string;
+    phone: string;
+    is_default: number;
+  }>;
+
+  res.json({
+    addresses: rows.map((r) => ({
+      id: r.id,
+      label: r.label,
+      recipientName: r.recipient_name,
+      street: r.street,
+      city: r.city,
+      postalCode: r.postal_code,
+      phone: r.phone,
+      isDefault: Boolean(r.is_default),
+    })),
+  });
+});
+
+app.post('/api/addresses', requireAuth, (req: AuthedRequest, res) => {
+  const userId = req.authUser!.id;
+  const label = cleanText(req.body?.label, 30) || 'Home';
+  const recipientName = cleanText(req.body?.recipientName, 80);
+  const street = cleanText(req.body?.street, 180);
+  const city = cleanText(req.body?.city, 80);
+  const postalCode = cleanText(req.body?.postalCode, 16);
+  const phone = cleanText(req.body?.phone, 25);
+  const isDefault = Boolean(req.body?.isDefault);
+
+  if (recipientName.length < 2 || street.length < 4 || city.length < 2 || postalCode.length < 4) {
+    res.status(400).json({ error: 'Please complete recipient, street, city, and postal code.' });
+    return;
+  }
+
+  const existingCountRow = db
+    .prepare('SELECT COUNT(*) as count FROM addresses WHERE user_id = ?')
+    .get(userId) as { count: number };
+  const makeDefault = isDefault || existingCountRow.count === 0 ? 1 : 0;
+
+  if (makeDefault === 1) {
+    db.prepare('UPDATE addresses SET is_default = 0 WHERE user_id = ?').run(userId);
+  }
+
+  const id = crypto.randomUUID();
+  db.prepare(
+    `INSERT INTO addresses (id, user_id, label, recipient_name, street, city, postal_code, phone, is_default, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(id, userId, label, recipientName, street, city, postalCode, phone, makeDefault, new Date().toISOString());
+
+  res.status(201).json({
+    address: {
+      id,
+      label,
+      recipientName,
+      street,
+      city,
+      postalCode,
+      phone,
+      isDefault: makeDefault === 1,
+    },
+  });
+});
+
+app.patch('/api/addresses/:id', requireAuth, (req: AuthedRequest, res) => {
+  const userId = req.authUser!.id;
+  const addressId = cleanText(req.params.id, 64);
+  const existing = db
+    .prepare('SELECT id FROM addresses WHERE id = ? AND user_id = ?')
+    .get(addressId, userId);
+
+  if (!existing) {
+    res.status(404).json({ error: 'Address not found.' });
+    return;
+  }
+
+  if (req.body?.isDefault) {
+    db.prepare('UPDATE addresses SET is_default = 0 WHERE user_id = ?').run(userId);
+    db.prepare('UPDATE addresses SET is_default = 1 WHERE id = ? AND user_id = ?').run(addressId, userId);
+  }
+
+  res.json({ ok: true });
+});
+
+app.delete('/api/addresses/:id', requireAuth, (req: AuthedRequest, res) => {
+  const userId = req.authUser!.id;
+  const addressId = cleanText(req.params.id, 64);
+  const info = db
+    .prepare('DELETE FROM addresses WHERE id = ? AND user_id = ?')
+    .run(addressId, userId);
+
+  if (info.changes === 0) {
+    res.status(404).json({ error: 'Address not found.' });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+// Wishlist
+app.get('/api/wishlist', requireAuth, (req: AuthedRequest, res) => {
+  const rows = db
+    .prepare(
+      'SELECT product_id, created_at FROM wishlist_items WHERE user_id = ? ORDER BY created_at DESC'
+    )
+    .all(req.authUser!.id) as Array<{ product_id: string; created_at: string }>;
+
+  res.json({
+    productIds: rows.map((r) => r.product_id),
+    items: rows.map((r) => ({ productId: r.product_id, createdAt: r.created_at })),
+  });
+});
+
+app.post('/api/wishlist/toggle', requireAuth, (req: AuthedRequest, res) => {
+  const userId = req.authUser!.id;
+  const productId = cleanText(req.body?.productId, 80);
+  if (!getProductFromDb(productId)) {
+    res.status(400).json({ error: 'Invalid product.' });
+    return;
+  }
+
+  const existing = db
+    .prepare('SELECT product_id FROM wishlist_items WHERE user_id = ? AND product_id = ?')
+    .get(userId, productId);
+
+  let wishlisted = false;
+  if (existing) {
+    db.prepare('DELETE FROM wishlist_items WHERE user_id = ? AND product_id = ?').run(userId, productId);
+    wishlisted = false;
+  } else {
+    db.prepare(
+      'INSERT INTO wishlist_items (user_id, product_id, created_at) VALUES (?, ?, ?)'
+    ).run(userId, productId, new Date().toISOString());
+    wishlisted = true;
+  }
+
+  const rows = db
+    .prepare(
+      'SELECT product_id, created_at FROM wishlist_items WHERE user_id = ? ORDER BY created_at DESC'
+    )
+    .all(userId) as Array<{ product_id: string; created_at: string }>;
+
+  res.json({
+    wishlisted,
+    productIds: rows.map((r) => r.product_id),
+    items: rows.map((r) => ({ productId: r.product_id, createdAt: r.created_at })),
+  });
+});
+
+app.post('/api/wishlist/add', requireAuth, (req: AuthedRequest, res) => {
+  const userId = req.authUser!.id;
+  const productId = cleanText(req.body?.productId, 80);
+  if (!getProductFromDb(productId)) {
+    res.status(400).json({ error: 'Invalid product.' });
+    return;
+  }
+
+  db.prepare(
+    `INSERT INTO wishlist_items (user_id, product_id, created_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(user_id, product_id) DO UPDATE SET created_at = excluded.created_at`
+  ).run(userId, productId, new Date().toISOString());
+
+  const rows = db
+    .prepare(
+      'SELECT product_id, created_at FROM wishlist_items WHERE user_id = ? ORDER BY created_at DESC'
+    )
+    .all(userId) as Array<{ product_id: string; created_at: string }>;
+
+  res.json({
+    wishlisted: true,
+    productIds: rows.map((r) => r.product_id),
+    items: rows.map((r) => ({ productId: r.product_id, createdAt: r.created_at })),
+  });
+});
+
+// Cart
+function getUserCart(userId: string) {
+  const rows = db
+    .prepare('SELECT product_id, quantity FROM cart_items WHERE user_id = ? ORDER BY updated_at ASC')
+    .all(userId) as Array<{ product_id: string; quantity: number }>;
+
+  return rows
+    .filter((r) => Boolean(getProductFromDb(r.product_id)) && r.quantity > 0)
+    .map((r) => ({
+      productId: r.product_id,
+      quantity: r.quantity,
+    }));
+}
+
+app.get('/api/cart', requireAuth, (req: AuthedRequest, res) => {
+  res.json({ items: getUserCart(req.authUser!.id) });
+});
+
+app.put('/api/cart/item', requireAuth, (req: AuthedRequest, res) => {
+  const userId = req.authUser!.id;
+  const productId = cleanText(req.body?.productId, 80);
+  const rawQty = Number(req.body?.quantity);
+  const quantity = Number.isInteger(rawQty) ? rawQty : -1;
+
+  if (!getProductFromDb(productId)) {
+    res.status(400).json({ error: 'Invalid product.' });
+    return;
+  }
+  if (quantity < 0 || quantity > 50) {
+    res.status(400).json({ error: 'Quantity must be between 0 and 50.' });
+    return;
+  }
+
+  if (quantity === 0) {
+    db.prepare('DELETE FROM cart_items WHERE user_id = ? AND product_id = ?').run(userId, productId);
+  } else {
+    db.prepare(
+      `INSERT INTO cart_items (user_id, product_id, quantity, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id, product_id) DO UPDATE SET quantity = excluded.quantity, updated_at = excluded.updated_at`
+    ).run(userId, productId, quantity, new Date().toISOString());
+  }
+
+  res.json({ items: getUserCart(userId) });
+});
+
+app.post('/api/cart/sync', requireAuth, (req: AuthedRequest, res) => {
+  const userId = req.authUser!.id;
+  const incoming = Array.isArray(req.body?.items) ? req.body.items : [];
+  const now = new Date().toISOString();
+
+  for (const entry of incoming) {
+    const productId = cleanText(entry?.productId, 80);
+    const qty = Number(entry?.quantity);
+    if (!getProductFromDb(productId) || !Number.isInteger(qty) || qty <= 0) continue;
+
+    const existing = db
+      .prepare('SELECT quantity FROM cart_items WHERE user_id = ? AND product_id = ?')
+      .get(userId, productId) as { quantity: number } | undefined;
+
+    const mergedQty = Math.min(50, (existing?.quantity ?? 0) + qty);
+    db.prepare(
+      `INSERT INTO cart_items (user_id, product_id, quantity, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id, product_id) DO UPDATE SET quantity = excluded.quantity, updated_at = excluded.updated_at`
+    ).run(userId, productId, mergedQty, now);
+  }
+
+  res.json({ items: getUserCart(userId) });
+});
+
+app.delete('/api/cart', requireAuth, (req: AuthedRequest, res) => {
+  db.prepare('DELETE FROM cart_items WHERE user_id = ?').run(req.authUser!.id);
+  res.json({ items: [] });
+});
+
+// Orders
+function mapOrderRows(userId: string, singleOrderId?: string) {
+  const orders = (
+    singleOrderId
+      ? db
+          .prepare('SELECT * FROM orders WHERE user_id = ? AND id = ?')
+          .all(userId, singleOrderId)
+      : db
+          .prepare('SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC')
+          .all(userId)
+  ) as Array<{
+    id: string;
+    user_id: string;
+    status: string;
+    subtotal: number;
+    shipping: number;
+    total: number;
+    payment_method: string;
+    shipping_name: string;
+    shipping_address: string;
+    courier_name: string;
+    tracking_code: string;
+    expected_delivery: string;
+    created_at: string;
+  }>;
+
+  return orders.map((o) => {
+    const items = db
+      .prepare('SELECT id, product_id, product_title, unit_price, quantity FROM order_items WHERE order_id = ?')
+      .all(o.id) as Array<{
+      id: string;
+      product_id: string;
+      product_title: string;
+      unit_price: number;
+      quantity: number;
+    }>;
+
+    return {
+      id: o.id,
+      status: o.status,
+      subtotal: o.subtotal,
+      shipping: o.shipping,
+      total: o.total,
+      paymentMethod: o.payment_method,
+      shippingName: o.shipping_name,
+      shippingAddress: o.shipping_address,
+      courierName: o.courier_name,
+      trackingCode: o.tracking_code,
+      expectedDelivery: o.expected_delivery,
+      createdAt: o.created_at,
+      items: items.map((item) => {
+        const product = getProductFromDb(item.product_id);
+        return {
+          id: item.id,
+          productId: item.product_id,
+          title: item.product_title,
+          unitPrice: item.unit_price,
+          quantity: item.quantity,
+          image: product?.image,
+          svgKey: product?.svgKey,
+        };
+      }),
+    };
+  });
+}
+
+app.get('/api/orders', requireAuth, (req: AuthedRequest, res) => {
+  res.json({ orders: mapOrderRows(req.authUser!.id) });
+});
+
+app.get('/api/orders/:id', requireAuth, (req: AuthedRequest, res) => {
+  const orderId = cleanText(req.params.id, 40);
+  const orders = mapOrderRows(req.authUser!.id, orderId);
+  if (orders.length === 0) {
+    res.status(404).json({ error: 'Order not found.' });
+    return;
+  }
+  res.json({ order: orders[0] });
+});
+
+app.post('/api/orders', requireAuth, (req: AuthedRequest, res) => {
+  const userId = req.authUser!.id;
+  const shippingName = cleanText(req.body?.shippingName, 80);
+  const shippingAddress = cleanText(req.body?.shippingAddress, 240);
+  const paymentMethod = cleanText(req.body?.paymentMethod, 40);
+
+  if (shippingName.length < 2 || shippingAddress.length < 8) {
+    res.status(400).json({ error: 'Please select or enter a complete delivery address.' });
+    return;
+  }
+  if (!ALLOWED_PAYMENT_METHODS.has(paymentMethod)) {
+    res.status(400).json({ error: 'Please choose a valid payment method.' });
+    return;
+  }
+
+  const cartItems = getUserCart(userId);
+  if (cartItems.length === 0) {
+    res.status(400).json({ error: 'Your cart is empty.' });
+    return;
+  }
+
+  let subtotal = 0;
+  const verifiedItems: Array<{
+    productId: string;
+    title: string;
+    unitPrice: number;
+    quantity: number;
+  }> = [];
+
+  for (const item of cartItems) {
+    const product = getProductFromDb(item.productId);
+    if (!product) continue;
+    subtotal += product.price * item.quantity;
+    verifiedItems.push({
+      productId: product.id,
+      title: product.title,
+      unitPrice: product.price,
+      quantity: item.quantity,
+    });
+  }
+
+  if (verifiedItems.length === 0) {
+    res.status(400).json({ error: 'No valid products found in cart.' });
+    return;
+  }
+
+  const shipping = calculateShipping(subtotal);
+  const total = subtotal + shipping;
+  const orderNumber = `KK-${crypto.randomInt(10000, 99999)}`;
+  const trackingCode = `BD-${crypto.randomInt(1000000, 9999999)}`;
+  const now = new Date().toISOString();
+  const expectedDelivery = formatExpectedDelivery(4);
+
+  db.prepare(
+    `INSERT INTO orders (
+      id, user_id, status, subtotal, shipping, total, payment_method,
+      shipping_name, shipping_address, courier_name, tracking_code, expected_delivery, created_at
+    ) VALUES (?, ?, 'Order Placed', ?, ?, ?, ?, ?, ?, 'BlueDart Artisan Express', ?, ?, ?)`
+  ).run(
+    orderNumber,
+    userId,
+    subtotal,
+    shipping,
+    total,
+    paymentMethod,
+    shippingName,
+    shippingAddress,
+    trackingCode,
+    expectedDelivery,
+    now
+  );
+
+  for (const item of verifiedItems) {
+    db.prepare(
+      `INSERT INTO order_items (id, order_id, product_id, product_title, unit_price, quantity)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    ).run(crypto.randomUUID(), orderNumber, item.productId, item.title, item.unitPrice, item.quantity);
+  }
+
+  db.prepare('DELETE FROM cart_items WHERE user_id = ?').run(userId);
+
+  db.prepare(
+    `INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
+     VALUES (?, ?, ?, ?, 0, ?)`
+  ).run(
+    crypto.randomUUID(),
+    userId,
+    `Order ${orderNumber} Confirmed`,
+    `Your handmade order of ₹${total.toLocaleString('en-IN')} is placed and scheduled for delivery by ${expectedDelivery}.`,
+    now
+  );
+
+  const created = mapOrderRows(userId, orderNumber)[0];
+  res.status(201).json({ order: created });
+});
+
+app.post('/api/orders/:id/advance', requireAuth, (req: AuthedRequest, res) => {
+  const userId = req.authUser!.id;
+  const orderId = cleanText(req.params.id, 40);
+  const existing = db
+    .prepare('SELECT id, status FROM orders WHERE id = ? AND user_id = ?')
+    .get(orderId, userId) as { id: string; status: string } | undefined;
+
+  if (!existing) {
+    res.status(404).json({ error: 'Order not found.' });
+    return;
+  }
+
+  const currentIdx = ORDER_STEPS.indexOf(existing.status as (typeof ORDER_STEPS)[number]);
+  const nextStatus =
+    currentIdx >= 0 && currentIdx < ORDER_STEPS.length - 1
+      ? ORDER_STEPS[currentIdx + 1]
+      : ORDER_STEPS[ORDER_STEPS.length - 1];
+
+  db.prepare('UPDATE orders SET status = ? WHERE id = ? AND user_id = ?').run(
+    nextStatus,
+    orderId,
+    userId
+  );
+
+  const updated = mapOrderRows(userId, orderId)[0];
+  res.json({ order: updated });
+});
+
+// Notifications
+app.get('/api/notifications', requireAuth, (req: AuthedRequest, res) => {
+  const rows = db
+    .prepare(
+      `SELECT id, title, message, is_read, created_at
+       FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 20`
+    )
+    .all(req.authUser!.id) as Array<{
+    id: string;
+    title: string;
+    message: string;
+    is_read: number;
+    created_at: string;
+  }>;
+
+  res.json({
+    notifications: rows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      message: r.message,
+      isRead: Boolean(r.is_read),
+      createdAt: r.created_at,
+    })),
+  });
+});
+
+app.post('/api/notifications/read-all', requireAuth, (req: AuthedRequest, res) => {
+  db.prepare('UPDATE notifications SET is_read = 1 WHERE user_id = ?').run(req.authUser!.id);
+  res.json({ ok: true });
+});
+
+async function startServer() {
+  const isProd = process.env.NODE_ENV === 'production';
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      const indexFile = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexFile)) {
+        res.sendFile(indexFile);
+      } else {
+        res.status(404).send('Build not found');
+      }
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`KalaKart server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start KalaKart server:', err);
+  process.exit(1);
+});

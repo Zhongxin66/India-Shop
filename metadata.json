@@ -1,0 +1,8 @@
+{
+  "name": "KalaKart — Handmade in India",
+  "description": "Authentic Indian handcrafted treasures marketplace featuring artisanal textiles, pottery, jewelry, brassware, and full user authentication.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

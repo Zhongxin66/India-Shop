@@ -1,0 +1,947 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Bell,
+  Grid2x2,
+  Heart,
+  Home,
+  Lock,
+  ShoppingCart,
+  User as UserIcon,
+  X,
+} from 'lucide-react';
+import { api, setAuthToken } from './lib/api';
+import { PRODUCTS, type Product } from './shared/catalog';
+import type {
+  Address,
+  AppNotification,
+  CartItem,
+  HydratedCartItem,
+  Order,
+  ProfileSubView,
+  SelectedCategoryFilter,
+  User,
+  ViewKey,
+  WishlistEntry,
+} from './types';
+import { KalaKartLotusLogo } from './components/ArtisanalArtwork';
+import { AuthPanel } from './components/AuthPanel';
+import {
+  CartView,
+  CheckoutView,
+  OrderCountdownModal,
+  WishlistView,
+} from './components/CartCheckoutViews';
+import { ProfileView, TrackOrderView } from './components/AccountAndOrderViews';
+import { CategoriesView, HomeView, ProductDetailView } from './components/StorefrontViews';
+
+export default function App() {
+  const [view, setView] = useState<ViewKey>('home');
+  const [previousView, setPreviousView] = useState<ViewKey>('home');
+  const [profileSubView, setProfileSubView] = useState<ProfileSubView>('menu');
+
+  const [user, setUser] = useState<User | null>(null);
+  const [addresses, setAddresses] = useState<Address[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [activeOrder, setActiveOrder] = useState<Order | null>(null);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [showNotifications, setShowNotifications] = useState(false);
+
+  const [cartItems, setCartItems] = useState<CartItem[]>([]);
+  const [wishlistEntries, setWishlistEntries] = useState<WishlistEntry[]>([]);
+  const wishlistIds = wishlistEntries.map((entry) => entry.productId);
+
+  const [products, setProducts] = useState<Product[]>(PRODUCTS);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<SelectedCategoryFilter>('All');
+  const [selectedProduct, setSelectedProduct] = useState<Product>(PRODUCTS[0]);
+
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [pendingCheckoutAfterAuth, setPendingCheckoutAfterAuth] = useState(false);
+  const [showConfirmCountdown, setShowConfirmCountdown] = useState(false);
+  const [frozenModalOpen, setFrozenModalOpen] = useState(false);
+  const [frozenAttentionTick, setFrozenAttentionTick] = useState(0);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const isAccountFrozen = user?.accountStatus === 'frozen';
+
+  async function syncCurrentUserStatus() {
+    if (!user) return;
+    try {
+      const me = await api.getProfile();
+      setUser((prev) => {
+        if (!prev) return me.user;
+        if (
+          prev.accountStatus === me.user.accountStatus &&
+          prev.balance === me.user.balance &&
+          prev.vipLevel === me.user.vipLevel &&
+          prev.creditScore === me.user.creditScore &&
+          prev.name === me.user.name &&
+          prev.phone === me.user.phone
+        ) {
+          return prev;
+        }
+        return me.user;
+      });
+    } catch (err) {
+      const status = (err as Error & { status?: number })?.status;
+      if (status === 401) {
+        setAuthToken(null);
+        setUser(null);
+      }
+    }
+  }
+
+  const prevAccountStatusRef = useRef<User['accountStatus'] | undefined>(undefined);
+
+  useEffect(() => {
+    const prevStatus = prevAccountStatusRef.current;
+    const nextStatus = user?.accountStatus;
+    prevAccountStatusRef.current = nextStatus;
+
+    if (prevStatus === 'frozen' && nextStatus === 'active') {
+      void hydrateAccountData([], []).catch(() => {});
+      showToast('Your account is now active.');
+    }
+  }, [user?.accountStatus]);
+
+  useEffect(() => {
+    if (isAccountFrozen) {
+      setFrozenModalOpen(true);
+    } else {
+      setFrozenModalOpen(false);
+    }
+  }, [isAccountFrozen]);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    const currentUserId = user.id;
+
+    let channel: BroadcastChannel | null = null;
+    try {
+      channel = new BroadcastChannel('kalakart-account-sync');
+      channel.onmessage = (event) => {
+        if (event.data?.userId === currentUserId) {
+          void syncCurrentUserStatus();
+        }
+      };
+    } catch {
+      // BroadcastChannel unavailable
+    }
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void syncCurrentUserStatus();
+      }
+    };
+
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    const interval = window.setInterval(() => {
+      void syncCurrentUserStatus();
+    }, 2500);
+
+    return () => {
+      channel?.close();
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+      window.clearInterval(interval);
+    };
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (!isAccountFrozen) return;
+
+    function blockAndShowFrozen(e: Event) {
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest('[data-frozen-modal="true"]')) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      setFrozenModalOpen(true);
+      setFrozenAttentionTick((t) => t + 1);
+    }
+
+    document.addEventListener('click', blockAndShowFrozen, true);
+    document.addEventListener('submit', blockAndShowFrozen, true);
+    return () => {
+      document.removeEventListener('click', blockAndShowFrozen, true);
+      document.removeEventListener('submit', blockAndShowFrozen, true);
+    };
+  }, [isAccountFrozen]);
+
+  function showToast(message: string) {
+    setToast(message);
+  }
+
+  async function refreshCatalog() {
+    try {
+      const res = await api.getCatalog();
+      if (res.products.length > 0) {
+        setProducts(res.products);
+        setSelectedProduct((prev) => {
+          const updated = res.products.find((p) => p.id === prev.id);
+          return updated ?? res.products[0];
+        });
+      }
+    } catch {
+      // keep existing catalog snapshot on transient errors
+    }
+  }
+
+  useEffect(() => {
+    refreshCatalog();
+
+    let catalogChannel: BroadcastChannel | null = null;
+    try {
+      catalogChannel = new BroadcastChannel('kalakart-catalog-sync');
+      catalogChannel.onmessage = () => {
+        void refreshCatalog();
+      };
+    } catch {
+      // BroadcastChannel unavailable
+    }
+    return () => {
+      catalogChannel?.close();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 2600);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  const hydratedCart: HydratedCartItem[] = cartItems
+    .map((ci) => {
+      const product = products.find((p) => p.id === ci.productId);
+      return product ? { product, quantity: ci.quantity } : null;
+    })
+    .filter((x): x is HydratedCartItem => Boolean(x));
+
+  const cartCount = cartItems.reduce((sum, item) => sum + item.quantity, 0);
+  const unreadCount = notifications.filter((n) => !n.isRead).length;
+
+  async function hydrateAccountData(guestCart: CartItem[], guestWishlist: string[]) {
+    const syncedCart =
+      guestCart.length > 0
+        ? (await api.syncCart(guestCart)).items
+        : (await api.getCart()).items;
+
+    setCartItems(syncedCart);
+
+    for (const pid of guestWishlist) {
+      await api.toggleWishlist(pid).catch(() => {});
+    }
+
+    const [wishRes, addrRes, ordRes, notifRes] = await Promise.all([
+      api.getWishlist(),
+      api.getAddresses(),
+      api.getOrders(),
+      api.getNotifications(),
+    ]);
+
+    setWishlistEntries(wishRes.items);
+    setAddresses(addrRes.addresses);
+    setOrders(ordRes.orders);
+    setNotifications(notifRes.notifications);
+  }
+
+  async function handleAuthSuccess(loggedInUser: User, token: string) {
+    setAuthToken(token);
+    setUser(loggedInUser);
+    setAuthModalOpen(false);
+
+    if (loggedInUser.accountStatus === 'frozen') {
+      setPendingCheckoutAfterAuth(false);
+      setFrozenModalOpen(true);
+      return;
+    }
+
+    const guestCart = [...cartItems];
+    const guestWishlist = [...wishlistIds];
+
+    await hydrateAccountData(guestCart, guestWishlist);
+    showToast(`Welcome back, ${loggedInUser.name}!`);
+
+    if (pendingCheckoutAfterAuth) {
+      setPendingCheckoutAfterAuth(false);
+      setView('checkout');
+    }
+  }
+
+  function handleLogout() {
+    setAuthToken(null);
+    setUser(null);
+    setAddresses([]);
+    setOrders([]);
+    setActiveOrder(null);
+    setNotifications([]);
+    setCartItems([]);
+    setWishlistEntries([]);
+    setProfileSubView('menu');
+    showToast('Signed out.');
+  }
+
+  function navigateTo(nextView: ViewKey) {
+    if (nextView !== view) {
+      setPreviousView(view);
+      setView(nextView);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  function handleOpenProduct(product: Product) {
+    setSelectedProduct(product);
+    navigateTo('product');
+  }
+
+  async function handleToggleWishlist(productId: string) {
+    if (!user) {
+      const exists = wishlistIds.includes(productId);
+      setWishlistEntries((prev) =>
+        exists
+          ? prev.filter((item) => item.productId !== productId)
+          : [{ productId, createdAt: new Date().toISOString() }, ...prev]
+      );
+      showToast(exists ? 'Removed from wishlist history' : 'Saved to wishlist history');
+      return;
+    }
+
+    const res = await api.toggleWishlist(productId);
+    setWishlistEntries(res.items);
+    showToast(res.wishlisted ? 'Saved to wishlist history' : 'Removed from wishlist history');
+  }
+
+  async function handleAddToWishlist(productId: string) {
+    if (!user) {
+      const now = new Date().toISOString();
+      setWishlistEntries((prev) => [
+        { productId, createdAt: now },
+        ...prev.filter((item) => item.productId !== productId),
+      ]);
+      showToast('Added to wishlist history');
+      return;
+    }
+
+    const res = await api.addToWishlist(productId);
+    setWishlistEntries(res.items);
+    showToast('Added to wishlist history');
+  }
+
+  async function handleAddToCart(product: Product, quantity = 1, redirectToCart = false) {
+    const existingQty = cartItems.find((i) => i.productId === product.id)?.quantity ?? 0;
+    const nextQty = Math.min(50, existingQty + quantity);
+
+    if (!user) {
+      setCartItems((prev) => {
+        const exists = prev.some((i) => i.productId === product.id);
+        if (exists) {
+          return prev.map((i) =>
+            i.productId === product.id ? { ...i, quantity: nextQty } : i
+          );
+        }
+        return [...prev, { productId: product.id, quantity: nextQty }];
+      });
+      showToast(`Added ${product.title} to cart`);
+      if (redirectToCart) {
+        navigateTo('cart');
+      }
+      return;
+    }
+
+    const res = await api.setCartItem(product.id, nextQty);
+    setCartItems(res.items);
+    showToast(`Added ${product.title} to cart`);
+    if (redirectToCart) {
+      navigateTo('cart');
+    }
+  }
+
+  async function handleUpdateCartQuantity(productId: string, quantity: number) {
+    if (!user) {
+      setCartItems((prev) =>
+        quantity <= 0
+          ? prev.filter((i) => i.productId !== productId)
+          : prev.map((i) => (i.productId === productId ? { ...i, quantity } : i))
+      );
+      return;
+    }
+
+    const res = await api.setCartItem(productId, Math.max(0, quantity));
+    setCartItems(res.items);
+  }
+
+  async function handleClearCart() {
+    if (!user) {
+      setCartItems([]);
+      showToast('Cart cleared');
+      return;
+    }
+    await api.clearCart();
+    setCartItems([]);
+    showToast('Cart cleared');
+  }
+
+  function handleProceedToCheckout() {
+    if (!user) {
+      setPendingCheckoutAfterAuth(true);
+      setAuthModalOpen(true);
+      return;
+    }
+    navigateTo('checkout');
+  }
+
+  async function handleAddAddress(payload: Omit<Address, 'id'>): Promise<Address> {
+    const res = await api.createAddress(payload);
+    const refreshed = await api.getAddresses();
+    setAddresses(refreshed.addresses);
+    showToast('Delivery address saved');
+    return res.address;
+  }
+
+  async function handleSetDefaultAddress(id: string) {
+    await api.setDefaultAddress(id);
+    const refreshed = await api.getAddresses();
+    setAddresses(refreshed.addresses);
+    showToast('Default address updated');
+  }
+
+  async function handleDeleteAddress(id: string) {
+    await api.deleteAddress(id);
+    const refreshed = await api.getAddresses();
+    setAddresses(refreshed.addresses);
+    showToast('Address removed');
+  }
+
+  async function handleUpdateProfile(payload: {
+    name?: string;
+    phone?: string;
+    defaultPaymentMethod?: string;
+  }) {
+    const res = await api.updateProfile(payload);
+    setUser(res.user);
+    showToast('Profile saved');
+  }
+
+  async function handlePlaceOrder(payload: {
+    shippingName: string;
+    shippingAddress: string;
+    paymentMethod: string;
+  }) {
+    const res = await api.createOrder(payload);
+    setOrders((prev) => [res.order, ...prev]);
+    setActiveOrder(res.order);
+    setCartItems([]);
+    const notifRes = await api.getNotifications();
+    setNotifications(notifRes.notifications);
+    setView('track-order');
+    showToast(`Order ${res.order.id} placed!`);
+  }
+
+  async function handleAdvanceOrder(orderId: string) {
+    const res = await api.advanceOrder(orderId);
+    setOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
+    setActiveOrder(res.order);
+    showToast(`Order status updated to ${res.order.status}`);
+  }
+
+  async function handleOpenNotifications() {
+    setShowNotifications(true);
+    if (user && unreadCount > 0) {
+      await api.markNotificationsRead().catch(() => {});
+      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    }
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#FAF4EC] text-[#1F1614] overflow-x-clip">
+      {/* Desktop Top Navigation Bar (Strict 3-Zone Contract) */}
+      <header className="hidden md:block sticky top-0 z-30 bg-[#FAF4EC]/95 backdrop-blur-md border-b border-[#E7DACB]">
+        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
+          {/* Zone 1: Wordmark only */}
+          <button
+            type="button"
+            onClick={() => navigateTo('home')}
+            className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0"
+          >
+            <KalaKartLotusLogo className="w-7 h-7" />
+            <span className="font-display text-2xl font-bold tracking-tight text-[#6B1A1E]">
+              KalaKart
+            </span>
+          </button>
+
+          {/* Zone 2: 5 concise single-line nav links */}
+          <nav className="flex items-center gap-7 text-sm font-medium text-[#5A423B]">
+            <button
+              type="button"
+              onClick={() => navigateTo('home')}
+              className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
+                view === 'home'
+                  ? 'border-[#6B1A1E] text-[#6B1A1E] font-semibold'
+                  : 'border-transparent hover:text-[#1F1614]'
+              }`}
+            >
+              Home
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateTo('categories')}
+              className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
+                view === 'categories'
+                  ? 'border-[#6B1A1E] text-[#6B1A1E] font-semibold'
+                  : 'border-transparent hover:text-[#1F1614]'
+              }`}
+            >
+              Categories
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateTo('wishlist')}
+              className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
+                view === 'wishlist'
+                  ? 'border-[#6B1A1E] text-[#6B1A1E] font-semibold'
+                  : 'border-transparent hover:text-[#1F1614]'
+              }`}
+            >
+              Wishlist
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateTo('cart')}
+              className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors tabular-nums ${
+                view === 'cart' || view === 'checkout'
+                  ? 'border-[#6B1A1E] text-[#6B1A1E] font-semibold'
+                  : 'border-transparent hover:text-[#1F1614]'
+              }`}
+            >
+              Cart ({cartCount})
+            </button>
+          </nav>
+
+          {/* Zone 3: Single Primary Action */}
+          <div className="shrink-0">
+            {user ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileSubView('menu');
+                  navigateTo('profile');
+                }}
+                className="min-h-[40px] px-4 py-2 rounded-lg bg-[#6B1A1E] hover:bg-[#541216] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+              >
+                {user.name}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(true)}
+                className="min-h-[40px] px-4 py-2 rounded-lg bg-[#6B1A1E] hover:bg-[#541216] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+              >
+                Sign In
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content Container */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-4 sm:pt-6 pb-24 md:pb-12">
+        {view === 'home' && (
+          <HomeView
+            products={products}
+            user={user}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            selectedCategory={selectedCategory}
+            onSelectCategory={setSelectedCategory}
+            wishlistIds={wishlistIds}
+            onToggleWishlist={handleToggleWishlist}
+            onOpenProduct={handleOpenProduct}
+            onOpenCategories={() => navigateTo('categories')}
+            onAddToCart={(p) => handleAddToCart(p, 1)}
+            unreadNotifications={unreadCount}
+            onOpenNotifications={handleOpenNotifications}
+            onOpenAuth={() => setAuthModalOpen(true)}
+            onOpenProfile={() => {
+              setProfileSubView('menu');
+              navigateTo('profile');
+            }}
+          />
+        )}
+
+        {view === 'categories' && (
+          <CategoriesView
+            products={products}
+            wishlistIds={wishlistIds}
+            onBack={() => navigateTo('home')}
+            onToggleWishlist={handleToggleWishlist}
+            onOpenProduct={handleOpenProduct}
+            onAddToCart={(product, quantity) => handleAddToCart(product, quantity, true)}
+          />
+        )}
+
+        {view === 'product' && (
+          <ProductDetailView
+            product={selectedProduct}
+            allProducts={products}
+            isWishlisted={wishlistIds.includes(selectedProduct.id)}
+            onBack={() => navigateTo(previousView === 'product' ? 'home' : previousView)}
+            onToggleWishlist={handleToggleWishlist}
+            onAddToCart={handleAddToCart}
+            onOpenProduct={handleOpenProduct}
+          />
+        )}
+
+        {view === 'wishlist' && (
+          <WishlistView
+            products={products}
+            wishlistEntries={wishlistEntries}
+            wishlistIds={wishlistIds}
+            onAddToWishlist={handleAddToWishlist}
+            onOpenProduct={handleOpenProduct}
+            onExplore={() => navigateTo('home')}
+          />
+        )}
+
+        {view === 'cart' && (
+          <CartView
+            items={hydratedCart}
+            onUpdateQuantity={handleUpdateCartQuantity}
+            onClearCart={handleClearCart}
+            onConfirmOrder={() => setShowConfirmCountdown(true)}
+            onProceedToCheckout={handleProceedToCheckout}
+            onContinueShopping={() => navigateTo('home')}
+            onOpenProduct={handleOpenProduct}
+          />
+        )}
+
+        {view === 'checkout' && user && (
+          <CheckoutView
+            user={user}
+            items={hydratedCart}
+            addresses={addresses}
+            onBack={() => navigateTo('cart')}
+            onAddAddress={handleAddAddress}
+            onPlaceOrder={handlePlaceOrder}
+          />
+        )}
+
+        {view === 'track-order' && activeOrder && (
+          <TrackOrderView
+            order={activeOrder}
+            onBack={() => {
+              setProfileSubView('orders');
+              navigateTo('profile');
+            }}
+            onAdvanceOrder={handleAdvanceOrder}
+          />
+        )}
+
+        {view === 'profile' && (
+          <ProfileView
+            user={user}
+            subView={profileSubView}
+            onChangeSubView={setProfileSubView}
+            orders={orders}
+            addresses={addresses}
+            wishlistCount={wishlistIds.length}
+            onAuthSuccess={handleAuthSuccess}
+            onLogout={handleLogout}
+            onUpdateProfile={handleUpdateProfile}
+            onAddAddress={handleAddAddress}
+            onSetDefaultAddress={handleSetDefaultAddress}
+            onDeleteAddress={handleDeleteAddress}
+            onOpenOrderTrack={(order) => {
+              setActiveOrder(order);
+              navigateTo('track-order');
+            }}
+            onOpenWishlist={() => navigateTo('wishlist')}
+          />
+        )}
+      </main>
+
+      {/* Desktop Footer */}
+      <footer className="hidden md:block border-t border-[#E7DACB] bg-[#F5ECE2] py-8 px-6">
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#6B544D]">
+          <div className="flex items-center gap-2">
+            <span className="font-display text-lg font-bold text-[#6B1A1E]">KalaKart</span>
+            <span>·</span>
+            <span>Handmade in India · Tradition in Your Hands</span>
+          </div>
+          <div className="flex items-center gap-6">
+            <button
+              type="button"
+              onClick={() => {
+                setProfileSubView('about');
+                navigateTo('profile');
+              }}
+              className="hover:text-[#1F1614]"
+            >
+              About Us
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setProfileSubView('help');
+                navigateTo('profile');
+              }}
+              className="hover:text-[#1F1614]"
+            >
+              Shipping &amp; Care
+            </button>
+            <span>© 2026 KalaKart Artisan Guilds</span>
+          </div>
+        </div>
+      </footer>
+
+      {/* Mobile Fixed Bottom Tab Bar matching mockup (Home, Categories, Cart, Wishlist, Profile) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E7DACB]"
+      >
+        <div className="grid grid-cols-5 h-16 items-center">
+          <button
+            type="button"
+            onClick={() => navigateTo('home')}
+            className={`min-h-[48px] flex flex-col items-center justify-center gap-1 text-[10px] font-medium ${
+              view === 'home' ? 'text-[#6B1A1E] font-semibold' : 'text-[#5A423B]'
+            }`}
+          >
+            <Home className="w-5 h-5" />
+            <span>Home</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigateTo('categories')}
+            className={`min-h-[48px] flex flex-col items-center justify-center gap-1 text-[10px] font-medium ${
+              view === 'categories' ? 'text-[#6B1A1E] font-semibold' : 'text-[#5A423B]'
+            }`}
+          >
+            <Grid2x2 className="w-5 h-5" />
+            <span>Categories</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigateTo('cart')}
+            className={`relative min-h-[48px] flex flex-col items-center justify-center gap-1 text-[10px] font-medium ${
+              view === 'cart' || view === 'checkout'
+                ? 'text-[#6B1A1E] font-semibold'
+                : 'text-[#5A423B]'
+            }`}
+          >
+            <div className="relative">
+              <ShoppingCart className="w-5 h-5" />
+              {cartCount > 0 && (
+                <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#6B1A1E] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                  {cartCount}
+                </span>
+              )}
+            </div>
+            <span>Cart</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigateTo('wishlist')}
+            className={`min-h-[48px] flex flex-col items-center justify-center gap-1 text-[10px] font-medium ${
+              view === 'wishlist' ? 'text-[#6B1A1E] font-semibold' : 'text-[#5A423B]'
+            }`}
+          >
+            <Heart className="w-5 h-5" />
+            <span>Wishlist</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setProfileSubView('menu');
+              navigateTo('profile');
+            }}
+            className={`min-h-[48px] flex flex-col items-center justify-center gap-1 text-[10px] font-medium ${
+              view === 'profile' || view === 'track-order'
+                ? 'text-[#6B1A1E] font-semibold'
+                : 'text-[#5A423B]'
+            }`}
+          >
+            <UserIcon className="w-5 h-5" />
+            <span>Profile</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Sign In / Register Modal */}
+      {authModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs overflow-y-auto flex items-center justify-center p-4"
+        >
+          <div className="relative w-full max-w-md my-auto">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthModalOpen(false);
+                setPendingCheckoutAfterAuth(false);
+              }}
+              aria-label="Close sign in dialog"
+              className="absolute top-3 right-3 z-10 min-w-[40px] min-h-[40px] rounded-full bg-[#F3E9DC] hover:bg-[#E7DACB] flex items-center justify-center text-[#1F1614]"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <AuthPanel
+              initialMode="login"
+              onSuccess={handleAuthSuccess}
+              onCancel={() => {
+                setAuthModalOpen(false);
+                setPendingCheckoutAfterAuth(false);
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Notifications Drawer */}
+      {showNotifications && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-3 sm:p-4"
+        >
+          <div className="bg-white rounded-3xl border border-[#E7DACB] w-full max-w-md max-h-[85dvh] overflow-y-auto p-5 sm:p-6 space-y-4 shadow-lg">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Bell className="w-5 h-5 text-[#6B1A1E]" />
+                <h2 className="font-bold text-base text-[#1F1614]">Notifications</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowNotifications(false)}
+                aria-label="Close notifications"
+                className="min-w-[40px] min-h-[40px] rounded-xl hover:bg-[#FAF4EC] flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {!user ? (
+              <p className="text-sm text-[#76615A] py-4">
+                Sign in to receive live order confirmations and artisan dispatch alerts.
+              </p>
+            ) : notifications.length === 0 ? (
+              <p className="text-sm text-[#76615A] py-4">No notifications yet.</p>
+            ) : (
+              <div className="space-y-3 max-h-80 overflow-y-auto">
+                {notifications.map((n) => (
+                  <div
+                    key={n.id}
+                    className="rounded-2xl bg-[#FAF4EC] border border-[#E7DACB] p-3.5"
+                  >
+                    <p className="text-sm font-semibold text-[#1F1614]">{n.title}</p>
+                    <p className="text-xs text-[#5A423B] mt-1 leading-relaxed">{n.message}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 30-Second Confirm Order Countdown Modal */}
+      {showConfirmCountdown && hydratedCart.length > 0 && (
+        <OrderCountdownModal
+          items={hydratedCart}
+          onClose={() => setShowConfirmCountdown(false)}
+          onCompleteDone={async () => {
+            setShowConfirmCountdown(false);
+            if (user) {
+              const res = await api.claimCommission(cartItems);
+              setUser(res.user);
+              setCartItems([]);
+              const notifRes = await api.getNotifications();
+              setNotifications(notifRes.notifications);
+              showToast(`Order confirmed! ₹${res.commissionEarned.toLocaleString('en-IN')} added to your balance.`);
+            } else {
+              await handleClearCart();
+              showToast('Order confirmed! 30% commission earned.');
+            }
+          }}
+        />
+      )}
+
+      {/* Frozen Account Blocking Pop-Up */}
+      {isAccountFrozen && frozenModalOpen && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="frozen-account-title"
+          aria-describedby="frozen-account-desc"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs overflow-y-auto flex items-center justify-center p-4"
+        >
+          <div
+            key={frozenAttentionTick}
+            data-frozen-modal="true"
+            className="bg-white rounded-3xl border-2 border-[#C83E3E] w-full max-w-md max-h-[90dvh] overflow-y-auto my-auto p-5 sm:p-7 space-y-5 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-2xl bg-[#FDF2F2] border border-[#F2C6C6] flex items-center justify-center text-[#9B1C1C] shrink-0">
+                  <Lock className="w-6 h-6" />
+                </div>
+                <div>
+                  <h2
+                    id="frozen-account-title"
+                    className="font-display text-xl font-bold text-[#9B1C1C]"
+                  >
+                    Account Frozen
+                  </h2>
+                  <p className="text-xs font-medium text-[#76615A] mt-0.5">
+                    Restricted by Administrator
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFrozenModalOpen(false)}
+                aria-label="Dismiss frozen notice"
+                className="min-w-[36px] min-h-[36px] rounded-xl hover:bg-[#FAF4EC] flex items-center justify-center text-[#5A423B]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-2xl bg-[#FDF2F2] border border-[#F2C6C6] p-4 space-y-1.5">
+              <p
+                id="frozen-account-desc"
+                className="text-sm font-medium text-[#7B1717] leading-relaxed"
+              >
+                Account has been frozen due to wrong and duplicate order from sale data record, Please contact customer service.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setFrozenModalOpen(false)}
+              className="w-full min-h-[46px] rounded-xl bg-[#9B1C1C] hover:bg-[#7B1717] text-white text-sm font-semibold transition-colors"
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Action Toast */}
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] px-4 sm:px-5 py-2.5 rounded-2xl sm:rounded-full bg-[#2C1B19] text-white text-xs sm:text-sm font-medium shadow-lg text-center leading-snug"
+        >
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

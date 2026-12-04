@@ -1,0 +1,921 @@
+import { useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Bell,
+  ChevronRight,
+  Heart,
+  Leaf,
+  Minus,
+  Plus,
+  Search,
+  Share2,
+  ShoppingCart,
+  Star,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  CATEGORIES,
+  HERO_BANNER_IMAGE,
+  PRODUCTS,
+  type CategoryId,
+  type Product,
+} from '../shared/catalog';
+import type { SelectedCategoryFilter, User } from '../types';
+import { KalaKartLotusLogo, ProductMedia } from './ArtisanalArtwork';
+
+function formatReviewCount(count: number): string {
+  if (count >= 1000) {
+    return `${(count / 1000).toFixed(1)}k`;
+  }
+  return String(count);
+}
+
+interface HomeViewProps {
+  products: Product[];
+  user: User | null;
+  searchQuery: string;
+  onSearchChange: (q: string) => void;
+  selectedCategory: SelectedCategoryFilter;
+  onSelectCategory: (cat: SelectedCategoryFilter) => void;
+  wishlistIds: string[];
+  onToggleWishlist: (productId: string) => void;
+  onOpenProduct: (product: Product) => void;
+  onOpenCategories: () => void;
+  onAddToCart: (product: Product) => void;
+  unreadNotifications: number;
+  onOpenNotifications: () => void;
+  onOpenAuth: () => void;
+  onOpenProfile: () => void;
+}
+
+export function HomeView({
+  products,
+  user,
+  searchQuery,
+  onSearchChange,
+  selectedCategory,
+  onSelectCategory,
+  wishlistIds,
+  onToggleWishlist,
+  onOpenProduct,
+  onOpenCategories,
+  onAddToCart,
+  unreadNotifications,
+  onOpenNotifications,
+  onOpenAuth,
+  onOpenProfile,
+}: HomeViewProps) {
+  const isFiltering = Boolean(searchQuery.trim()) || selectedCategory !== 'All';
+
+  const publicProducts = products.filter((p) => !p.wishlistOnly);
+
+  const displayedProducts = publicProducts.filter((p) => {
+    const matchesCategory = selectedCategory === 'All' || p.category === selectedCategory;
+    const q = searchQuery.trim().toLowerCase();
+    const matchesQuery =
+      !q ||
+      p.code.toLowerCase().includes(q) ||
+      p.title.toLowerCase().includes(q) ||
+      p.category.toLowerCase().includes(q) ||
+      p.artisan.toLowerCase().includes(q) ||
+      p.origin.toLowerCase().includes(q);
+    return matchesCategory && matchesQuery;
+  });
+
+  const featuredProducts = isFiltering
+    ? displayedProducts
+    : publicProducts.filter((p) => p.featured);
+
+  return (
+    <div className="space-y-6 sm:space-y-8 pb-8">
+      {/* Storefront Hero Banner matching KalaKart Mockup */}
+      <section className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-[#4D1216] text-white shadow-sm">
+        <div className="grid lg:grid-cols-12 items-stretch min-h-[280px] lg:min-h-[380px]">
+          <div className="relative z-10 lg:col-span-6 p-5 sm:p-8 lg:p-10 flex flex-col justify-between bg-gradient-to-br from-[#6B1A1E] via-[#541216] to-[#3A0C0F]/95">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                <KalaKartLotusLogo className="w-8 h-8 sm:w-9 sm:h-9 shrink-0" />
+                <div className="min-w-0">
+                  <span className="font-display text-xl sm:text-2xl font-bold tracking-tight text-white block leading-none truncate">
+                    KalaKart
+                  </span>
+                  <span className="text-[11px] sm:text-xs text-[#F3D8A4] block truncate">
+                    Handmade in India
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 md:hidden shrink-0">
+                <button
+                  type="button"
+                  onClick={user ? onOpenProfile : onOpenAuth}
+                  className="min-h-[40px] px-3 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-semibold text-white whitespace-nowrap transition-colors"
+                >
+                  {user ? user.name.split(' ')[0] : 'Sign In'}
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenNotifications}
+                  aria-label="Notifications"
+                  className="relative min-w-[40px] min-h-[40px] rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors"
+                >
+                  <Bell className="w-5 h-5 text-white" />
+                  {unreadNotifications > 0 && (
+                    <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[#E6A82E]" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-6 sm:mt-8 lg:mt-10 max-w-md">
+              <h1 className="font-display text-2xl min-[380px]:text-3xl sm:text-4xl lg:text-5xl font-semibold leading-[1.08] text-balance text-white">
+                Discover India&apos;s Handmade Treasures
+              </h1>
+              <p className="mt-2.5 sm:mt-3 text-xs sm:text-base text-[#F7E8D8]/90 leading-relaxed">
+                Heirloom textiles, etched terracotta, Jaipur brassware, and folk art crafted directly by regional artisan collectives.
+              </p>
+              <div className="mt-5 sm:mt-6">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const el = document.getElementById('featured-collection');
+                    el?.scrollIntoView({ behavior: 'smooth' });
+                  }}
+                  className="inline-flex items-center gap-2 min-h-[46px] px-6 py-2.5 rounded-full bg-[#6B1A1E] border border-[#E6A82E]/50 hover:bg-[#822227] text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 shadow-sm"
+                >
+                  <span>Shop Now</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="relative lg:col-span-6 min-h-[210px] lg:min-h-full">
+            <img
+              src={HERO_BANNER_IMAGE}
+              alt="Hand-painted Rajasthani ceramic vases and artisan brass vessels"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#3A0C0F]/60 via-transparent to-transparent lg:bg-gradient-to-r lg:from-[#3A0C0F]/55 lg:via-transparent" />
+          </div>
+        </div>
+      </section>
+
+      {/* Search Bar */}
+      <section aria-label="Search handmade products">
+        <div className="relative">
+          <Search className="w-5 h-5 text-[#76615A] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder="Search handmade products by name, code (KK-101), or region..."
+            className="w-full min-h-[48px] pl-12 pr-12 rounded-2xl bg-white border border-[#E7DACB] text-sm sm:text-base text-[#1F1614] placeholder:text-[#8E776E] focus:outline-none focus:ring-2 focus:ring-[#6B1A1E]/20 focus:border-[#6B1A1E] shadow-xs"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => onSearchChange('')}
+              aria-label="Clear search"
+              className="absolute right-2 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-[#76615A] hover:text-[#1F1614] rounded-xl"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* Shop by Category */}
+      <section>
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-lg sm:text-xl font-bold text-[#1F1614]">Shop by Category</h2>
+          <button
+            type="button"
+            onClick={onOpenCategories}
+            className="inline-flex items-center gap-1 min-h-[40px] px-2 text-sm font-medium text-[#6B1A1E] hover:underline whitespace-nowrap shrink-0"
+          >
+            <span>See All</span>
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 min-[360px]:grid-cols-4 lg:grid-cols-8 gap-2 sm:gap-4">
+          {CATEGORIES.map((category) => {
+            const active = selectedCategory === category.id;
+            return (
+              <button
+                key={category.id}
+                type="button"
+                onClick={() =>
+                  onSelectCategory(active ? 'All' : category.id)
+                }
+                className={`group flex flex-col items-center text-center p-1.5 sm:p-2 rounded-2xl transition-colors ${
+                  active
+                    ? 'bg-[#6B1A1E]/10 ring-1 ring-[#6B1A1E]/35'
+                    : 'hover:bg-[#F3E9DC]/80'
+                }`}
+              >
+                <div
+                  className={`w-14 h-14 sm:w-18 sm:h-18 lg:w-20 lg:h-20 rounded-full overflow-hidden border-2 transition-transform group-hover:-translate-y-0.5 ${
+                    active ? 'border-[#6B1A1E]' : 'border-[#EADBC8]'
+                  } bg-[#F5ECE2] shrink-0`}
+                >
+                  <ProductMedia
+                    image={category.image}
+                    svgKey={category.svgKey}
+                    alt={category.name}
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+                <span
+                  className={`mt-1.5 sm:mt-2 text-[11px] sm:text-sm font-medium leading-tight line-clamp-1 ${
+                    active ? 'text-[#6B1A1E] font-semibold' : 'text-[#2D211E]'
+                  }`}
+                >
+                  {category.name}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Featured / Filtered Products */}
+      <section id="featured-collection">
+        <div className="flex items-center justify-between mb-4 gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <h2 className="text-lg sm:text-xl font-bold text-[#1F1614] truncate">
+              {selectedCategory !== 'All'
+                ? `${selectedCategory} Collection`
+                : searchQuery.trim()
+                  ? 'Search Results'
+                  : 'Featured Products'}
+            </h2>
+            {isFiltering && (
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectCategory('All');
+                  onSearchChange('');
+                }}
+                className="text-xs font-semibold text-[#6B1A1E] hover:underline whitespace-nowrap shrink-0"
+              >
+                Reset Filter
+              </button>
+            )}
+          </div>
+          {!isFiltering && (
+            <button
+              type="button"
+              onClick={onOpenCategories}
+              className="inline-flex items-center gap-1 min-h-[40px] px-2 text-sm font-medium text-[#6B1A1E] hover:underline whitespace-nowrap shrink-0"
+            >
+              <span>See All</span>
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+
+        {featuredProducts.length === 0 ? (
+          <div className="rounded-2xl bg-white border border-[#E7DACB] p-10 text-center">
+            <p className="font-display text-2xl font-semibold text-[#1F1614]">
+              No matching crafts found
+            </p>
+            <p className="text-sm text-[#76615A] mt-1">
+              Try clearing your search or exploring another artisan category.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                onSelectCategory('All');
+                onSearchChange('');
+              }}
+              className="mt-4 min-h-[44px] px-5 py-2 rounded-xl bg-[#6B1A1E] text-white text-sm font-semibold hover:bg-[#541216] transition-colors"
+            >
+              Show All Crafts
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 min-[380px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-6">
+            {featuredProducts.map((product) => {
+              const isWishlisted = wishlistIds.includes(product.id);
+              return (
+                <article
+                  key={product.id}
+                  className="group bg-white rounded-2xl border border-[#EAE0D3] overflow-hidden flex flex-col transition-transform duration-200 hover:-translate-y-0.5 hover:shadow-md"
+                >
+                  <div className="relative aspect-square bg-[#F5ECE2] overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => onOpenProduct(product)}
+                      className="w-full h-full block text-left"
+                      aria-label={`View ${product.title}`}
+                    >
+                      <ProductMedia
+                        image={product.image}
+                        svgKey={product.svgKey}
+                        alt={product.title}
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onToggleWishlist(product.id)}
+                      aria-label={
+                        isWishlisted
+                          ? `Remove ${product.title} from wishlist`
+                          : `Add ${product.title} to wishlist`
+                      }
+                      className="absolute top-2.5 right-2.5 min-w-[40px] min-h-[40px] rounded-full bg-white/90 hover:bg-white shadow-xs flex items-center justify-center transition-colors"
+                    >
+                      <Heart
+                        className={`w-4 h-4 ${
+                          isWishlisted
+                            ? 'fill-[#6B1A1E] text-[#6B1A1E]'
+                            : 'text-[#5A423B]'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-3">
+                    <div>
+                      <p className="text-[11px] font-medium text-[#8C746C] truncate tabular-nums">
+                        Code: {product.code} · {product.category} · {product.origin}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => onOpenProduct(product)}
+                        className="mt-1 text-left font-semibold text-sm sm:text-base text-[#1F1614] hover:text-[#6B1A1E] transition-colors line-clamp-1"
+                      >
+                        {product.title}
+                      </button>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-baseline gap-1.5 sm:gap-2 tabular-nums">
+                        <span className="text-base sm:text-lg font-bold text-[#1F1614]">
+                          ₹{product.price.toLocaleString('en-IN')}
+                        </span>
+                        {product.originalPrice && (
+                          <span className="text-xs text-[#8C746C] line-through">
+                            ₹{product.originalPrice.toLocaleString('en-IN')}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1 text-xs text-[#5A423B] tabular-nums">
+                          <Star className="w-3.5 h-3.5 fill-[#E6A82E] text-[#E6A82E]" />
+                          <span className="font-semibold text-[#1F1614]">
+                            {product.rating}
+                          </span>
+                          <span className="text-[#8C746C]">
+                            ({formatReviewCount(product.reviewCount)})
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onAddToCart(product)}
+                          aria-label={`Add ${product.title} to cart`}
+                          className="min-h-[40px] px-3.5 rounded-lg bg-[#6B1A1E] hover:bg-[#541216] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                        >
+                          Add
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Craftsmanship Heritage Banner */}
+      <section className="rounded-3xl bg-[#F3E9DC] border border-[#E7DACB] p-6 sm:p-8 grid md:grid-cols-3 gap-6">
+        <div className="flex items-start gap-3.5">
+          <div className="w-11 h-11 rounded-2xl bg-white border border-[#E7DACB] flex items-center justify-center shrink-0">
+            <Heart className="w-5 h-5 text-[#6B1A1E]" />
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-[#1F1614]">Handmade with Love</h3>
+            <p className="text-xs text-[#6B544D] mt-1 leading-relaxed">
+              Every piece carries authentic hand-finishing from master workshops across India.
+            </p>
+          </div>
+        </div>
+        <div className="flex items-start gap-3.5">
+          <div className="w-11 h-11 rounded-2xl bg-white border border-[#E7DACB] flex items-center justify-center shrink-0">
+            <Leaf className="w-5 h-5 text-[#2D6A4F]" />
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-[#1F1614]">Eco-Friendly Materials</h3>
+            <p className="text-xs text-[#6B544D] mt-1 leading-relaxed">
+              Natural mineral pigments, handspun organic cotton, and reclaimed bell-metal brass.
+            </p>
+          </div>
+        </div>
+        <div className="flex items-start gap-3.5">
+          <div className="w-11 h-11 rounded-2xl bg-white border border-[#E7DACB] flex items-center justify-center shrink-0">
+            <Users className="w-5 h-5 text-[#B57B14]" />
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-[#1F1614]">Supports Artisans</h3>
+            <p className="text-xs text-[#6B544D] mt-1 leading-relaxed">
+              Fair-trade guild partnerships sustaining generational craft communities.
+            </p>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+interface CategoriesViewProps {
+  products: Product[];
+  wishlistIds: string[];
+  onBack: () => void;
+  onToggleWishlist: (productId: string) => void;
+  onOpenProduct: (product: Product) => void;
+  onAddToCart: (product: Product, quantity: number) => void;
+}
+
+export function CategoriesView({
+  products,
+  wishlistIds,
+  onBack,
+  onToggleWishlist,
+  onOpenProduct,
+  onAddToCart,
+}: CategoriesViewProps) {
+  const [activeCategory, setActiveCategory] = useState<'All' | CategoryId>('All');
+  const [filterText, setFilterText] = useState('');
+  const [quantities, setQuantities] = useState<Record<string, number>>(() =>
+    Object.fromEntries(products.map((p) => [p.id, 1]))
+  );
+
+  const handmadeCatalog = products.filter((p) => !p.wishlistOnly);
+
+  const visibleProducts = handmadeCatalog.filter((product) => {
+    const matchesCategory =
+      activeCategory === 'All' || product.category === activeCategory;
+    const q = filterText.trim().toLowerCase();
+    const matchesSearch =
+      !q ||
+      product.code.toLowerCase().includes(q) ||
+      product.title.toLowerCase().includes(q) ||
+      product.description.toLowerCase().includes(q) ||
+      product.origin.toLowerCase().includes(q) ||
+      product.category.toLowerCase().includes(q);
+    return matchesCategory && matchesSearch;
+  });
+
+  function setProductQty(productId: string, nextValue: number) {
+    const clamped = Math.max(1, Math.min(20, Number.isFinite(nextValue) ? nextValue : 1));
+    setQuantities((prev) => ({ ...prev, [productId]: clamped }));
+  }
+
+  return (
+    <div className="space-y-6 pb-8">
+      <div className="flex items-center justify-between gap-2 sm:gap-4 bg-[#6B1A1E] text-white rounded-2xl px-3 sm:px-4 py-3 sm:py-3.5 shadow-xs">
+        <button
+          type="button"
+          onClick={onBack}
+          aria-label="Back to Home"
+          className="min-w-[44px] min-h-[44px] rounded-xl hover:bg-white/10 flex items-center justify-center transition-colors shrink-0"
+        >
+          <ArrowLeft className="w-5 h-5" />
+        </button>
+        <h1 className="text-base sm:text-lg font-semibold truncate">Indian Handmade Collection</h1>
+        <span className="text-xs font-medium text-[#F3D8A4] pr-1 sm:pr-2 tabular-nums whitespace-nowrap shrink-0">
+          {visibleProducts.length} of {handmadeCatalog.length}
+        </span>
+      </div>
+
+      {/* Search + Category Filter Tabs */}
+      <div className="space-y-3">
+        <div className="relative">
+          <Search className="w-4 h-4 text-[#76615A] absolute left-4 top-1/2 -translate-y-1/2" />
+          <input
+            type="search"
+            value={filterText}
+            onChange={(e) => setFilterText(e.target.value)}
+            placeholder={`Search ${handmadeCatalog.length} handmade Indian products by name or code...`}
+            className="w-full min-h-[46px] pl-11 pr-4 rounded-2xl bg-white border border-[#E7DACB] text-sm text-[#1F1614] focus:outline-none focus:ring-2 focus:ring-[#6B1A1E]/20"
+          />
+        </div>
+
+        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          <button
+            type="button"
+            onClick={() => setActiveCategory('All')}
+            className={`min-h-[40px] px-4 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              activeCategory === 'All'
+                ? 'bg-[#6B1A1E] text-white'
+                : 'bg-white border border-[#E7DACB] text-[#5A423B] hover:bg-[#F3E9DC]'
+            }`}
+          >
+            All ({handmadeCatalog.length})
+          </button>
+          {CATEGORIES.map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              onClick={() => setActiveCategory(cat.id)}
+              className={`min-h-[40px] px-4 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                activeCategory === cat.id
+                  ? 'bg-[#6B1A1E] text-white'
+                  : 'bg-white border border-[#E7DACB] text-[#5A423B] hover:bg-[#F3E9DC]'
+              }`}
+            >
+              {cat.name}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Product Container Boxes */}
+      {visibleProducts.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-[#E7DACB] p-10 text-center">
+          <p className="font-display text-2xl font-semibold text-[#1F1614]">
+            No crafts match your filter
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveCategory('All');
+              setFilterText('');
+            }}
+            className="mt-4 min-h-[44px] px-5 rounded-xl bg-[#6B1A1E] text-white text-sm font-semibold hover:bg-[#541216] transition-colors"
+          >
+            Show All {handmadeCatalog.length} Products
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          {visibleProducts.map((product) => {
+            const qty = quantities[product.id] ?? 1;
+            const isWishlisted = wishlistIds.includes(product.id);
+
+            return (
+              <article
+                key={product.id}
+                className="bg-white rounded-2xl border border-[#E7DACB] overflow-hidden flex flex-col shadow-xs"
+              >
+                <div className="relative aspect-[4/3] bg-[#F5ECE2] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => onOpenProduct(product)}
+                    className="w-full h-full block"
+                    aria-label={`View ${product.title}`}
+                  >
+                    <ProductMedia
+                      image={product.image}
+                      svgKey={product.svgKey}
+                      alt={product.title}
+                      className="w-full h-full object-cover hover:scale-[1.03] transition-transform duration-300"
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onToggleWishlist(product.id)}
+                    aria-label={
+                      isWishlisted
+                        ? `Remove ${product.title} from wishlist`
+                        : `Add ${product.title} to wishlist`
+                    }
+                    className="absolute top-3 right-3 min-w-[40px] min-h-[40px] rounded-full bg-white/95 hover:bg-white shadow-xs flex items-center justify-center transition-colors"
+                  >
+                    <Heart
+                      className={`w-4 h-4 ${
+                        isWishlisted
+                          ? 'fill-[#6B1A1E] text-[#6B1A1E]'
+                          : 'text-[#5A423B]'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-4">
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-medium text-[#76615A] tabular-nums">
+                      Code: {product.code} · {product.category} · {product.origin}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => onOpenProduct(product)}
+                      className="text-left text-base sm:text-lg font-bold text-[#1F1614] hover:text-[#6B1A1E] transition-colors"
+                    >
+                      {product.title}
+                    </button>
+                    <p className="text-xs sm:text-sm text-[#5A423B] leading-relaxed line-clamp-2">
+                      {product.description}
+                    </p>
+                    <p className="text-[11px] text-[#76615A] line-clamp-1">
+                      Crafted by {product.artisan} · {product.dimensions}
+                    </p>
+                  </div>
+
+                  <div className="space-y-3 pt-2 border-t border-[#F0E6D9]">
+                    <div className="flex items-center justify-between gap-2 tabular-nums">
+                      <div className="flex items-baseline gap-2">
+                        <span className="text-xl font-bold text-[#6B1A1E]">
+                          ₹{product.price.toLocaleString('en-IN')}
+                        </span>
+                        {product.originalPrice && (
+                          <span className="text-xs text-[#8C746C] line-through">
+                            ₹{product.originalPrice.toLocaleString('en-IN')}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 text-xs text-[#5A423B]">
+                        <Star className="w-3.5 h-3.5 fill-[#E6A82E] text-[#E6A82E]" />
+                        <span className="font-semibold text-[#1F1614]">{product.rating}</span>
+                        <span className="text-[#8C746C]">
+                          ({formatReviewCount(product.reviewCount)})
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* - / + quantity input and Add to Cart button */}
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <div className="inline-flex items-center rounded-xl border border-[#DFD0C0] bg-[#FCF9F5]">
+                        <button
+                          type="button"
+                          onClick={() => setProductQty(product.id, qty - 1)}
+                          aria-label={`Decrease ${product.title} quantity`}
+                          className="min-w-[40px] min-h-[44px] flex items-center justify-center text-[#1F1614] hover:bg-[#EFE4D6] rounded-l-xl transition-colors"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        <input
+                          type="number"
+                          min={1}
+                          max={20}
+                          aria-label={`${product.title} quantity`}
+                          value={qty}
+                          onChange={(e) =>
+                            setProductQty(product.id, parseInt(e.target.value, 10) || 1)
+                          }
+                          className="w-11 min-h-[44px] text-center bg-transparent text-sm font-semibold text-[#1F1614] tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setProductQty(product.id, qty + 1)}
+                          aria-label={`Increase ${product.title} quantity`}
+                          className="min-w-[40px] min-h-[44px] flex items-center justify-center text-[#1F1614] hover:bg-[#EFE4D6] rounded-r-xl transition-colors"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => onAddToCart(product, qty)}
+                        className="flex-1 min-w-[140px] min-h-[44px] px-4 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                      >
+                        <ShoppingCart className="w-4 h-4" />
+                        <span>Add to Cart</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface ProductDetailViewProps {
+  product: Product;
+  allProducts: Product[];
+  isWishlisted: boolean;
+  onBack: () => void;
+  onToggleWishlist: (productId: string) => void;
+  onAddToCart: (product: Product, quantity: number) => void;
+  onOpenProduct: (product: Product) => void;
+}
+
+export function ProductDetailView({
+  product,
+  allProducts,
+  isWishlisted,
+  onBack,
+  onToggleWishlist,
+  onAddToCart,
+  onOpenProduct,
+}: ProductDetailViewProps) {
+  const [quantity, setQuantity] = useState(1);
+  const [sharedNotice, setSharedNotice] = useState(false);
+
+  const related = allProducts.filter(
+    (p) => p.id !== product.id && (p.category === product.category || p.featured)
+  ).slice(0, 4);
+
+  function handleShare() {
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(window.location.href).catch(() => {});
+    }
+    setSharedNotice(true);
+    setTimeout(() => setSharedNotice(false), 2000);
+  }
+
+  return (
+    <div className="space-y-10 pb-10">
+      {/* Top Bar */}
+      <div className="flex items-center justify-between bg-[#6B1A1E] text-white rounded-2xl px-4 py-3 shadow-xs">
+        <button
+          type="button"
+          onClick={onBack}
+          aria-label="Go back"
+          className="min-w-[44px] min-h-[44px] rounded-xl hover:bg-white/10 flex items-center justify-center transition-colors"
+        >
+          <ArrowLeft className="w-5 h-5" />
+        </button>
+        <span className="text-sm font-medium truncate px-2">{product.category}</span>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => onToggleWishlist(product.id)}
+            aria-label={isWishlisted ? 'Remove from wishlist' : 'Save to wishlist'}
+            className="min-w-[44px] min-h-[44px] rounded-xl hover:bg-white/10 flex items-center justify-center transition-colors"
+          >
+            <Heart
+              className={`w-5 h-5 ${isWishlisted ? 'fill-[#E6A82E] text-[#E6A82E]' : 'text-white'}`}
+            />
+          </button>
+          <button
+            type="button"
+            onClick={handleShare}
+            aria-label="Share product"
+            className="min-w-[44px] min-h-[44px] rounded-xl hover:bg-white/10 flex items-center justify-center transition-colors"
+          >
+            <Share2 className="w-5 h-5" />
+          </button>
+        </div>
+      </div>
+
+      {sharedNotice && (
+        <div className="rounded-xl bg-[#F3E9DC] border border-[#DFCBB5] px-4 py-2.5 text-sm text-[#6B1A1E] font-medium">
+          Product link copied to clipboard.
+        </div>
+      )}
+
+      {/* Contiguous Purchase Module */}
+      <div className="grid lg:grid-cols-12 gap-8 items-start">
+        <div className="lg:col-span-6 bg-white rounded-3xl border border-[#E7DACB] overflow-hidden aspect-square">
+          <ProductMedia
+            image={product.image}
+            svgKey={product.svgKey}
+            alt={product.title}
+            className="w-full h-full object-cover"
+          />
+        </div>
+
+        <div className="lg:col-span-6 space-y-5 sm:space-y-6 bg-white rounded-3xl border border-[#E7DACB] p-5 sm:p-8">
+          <div>
+            <p className="text-xs font-medium text-[#76615A] tabular-nums">
+              Code: {product.code} · {product.artisan} · {product.origin}
+            </p>
+            <h1 className="font-display text-2xl sm:text-4xl font-bold text-[#1F1614] mt-1 text-balance">
+              {product.title}
+            </h1>
+
+            <div className="mt-3 flex flex-wrap items-baseline gap-3 tabular-nums">
+              <span className="text-2xl sm:text-3xl font-bold text-[#6B1A1E]">
+                ₹{product.price.toLocaleString('en-IN')}
+              </span>
+              {product.originalPrice && (
+                <span className="text-base text-[#8C746C] line-through">
+                  ₹{product.originalPrice.toLocaleString('en-IN')}
+                </span>
+              )}
+              {product.discountLabel && (
+                <span className="text-xs font-semibold text-[#B45309] bg-[#FDE8C8] px-2.5 py-1 rounded-md">
+                  {product.discountLabel}
+                </span>
+              )}
+            </div>
+
+            <div className="mt-3 flex items-center gap-1.5 text-sm text-[#5A423B] tabular-nums">
+              <Star className="w-4 h-4 fill-[#E6A82E] text-[#E6A82E]" />
+              <span className="font-semibold text-[#1F1614]">{product.rating}</span>
+              <span className="text-[#76615A]">
+                ({product.reviewCount.toLocaleString('en-IN')} reviews)
+              </span>
+            </div>
+          </div>
+
+          <p className="text-sm sm:text-base text-[#4B3934] leading-relaxed">
+            {product.description}
+          </p>
+
+          <dl className="grid sm:grid-cols-2 gap-4 pt-4 border-t border-[#EFE4D6] text-xs sm:text-sm">
+            <div>
+              <dt className="font-semibold text-[#1F1614]">Materials</dt>
+              <dd className="text-[#6B544D] mt-0.5">{product.materials}</dd>
+            </div>
+            <div>
+              <dt className="font-semibold text-[#1F1614]">Dimensions</dt>
+              <dd className="text-[#6B544D] mt-0.5 tabular-nums">{product.dimensions}</dd>
+            </div>
+          </dl>
+
+          {/* Quantity + Add to Cart */}
+          <div className="flex flex-wrap items-center gap-3 pt-2">
+            <div className="inline-flex items-center rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] p-1">
+              <button
+                type="button"
+                onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                aria-label="Decrease quantity"
+                className="min-w-[40px] min-h-[40px] rounded-lg hover:bg-[#EFE4D6] flex items-center justify-center text-[#1F1614] transition-colors"
+              >
+                <Minus className="w-4 h-4" />
+              </button>
+              <span className="w-10 text-center font-semibold text-sm tabular-nums">
+                {quantity}
+              </span>
+              <button
+                type="button"
+                onClick={() => setQuantity((q) => Math.min(20, q + 1))}
+                aria-label="Increase quantity"
+                className="min-w-[40px] min-h-[40px] rounded-lg hover:bg-[#EFE4D6] flex items-center justify-center text-[#1F1614] transition-colors"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onAddToCart(product, quantity)}
+              className="flex-1 min-w-[140px] min-h-[48px] px-6 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors shadow-xs"
+            >
+              <ShoppingCart className="w-4 h-4" />
+              <span>Add to Cart</span>
+            </button>
+          </div>
+
+          {/* 3 Artisan Promise Tiles */}
+          <div className="grid grid-cols-3 gap-2 sm:gap-3 pt-4 border-t border-[#EFE4D6]">
+            <div className="rounded-2xl bg-[#F8F1E8] p-2.5 sm:p-3 text-center flex flex-col items-center">
+              <Heart className="w-5 h-5 text-[#6B1A1E] mb-1.5" />
+              <span className="text-[11px] sm:text-xs font-medium text-[#2D211E] leading-tight">
+                Handmade with Love
+              </span>
+            </div>
+            <div className="rounded-2xl bg-[#F8F1E8] p-2.5 sm:p-3 text-center flex flex-col items-center">
+              <Leaf className="w-5 h-5 text-[#2D6A4F] mb-1.5" />
+              <span className="text-[11px] sm:text-xs font-medium text-[#2D211E] leading-tight">
+                Eco-Friendly
+              </span>
+            </div>
+            <div className="rounded-2xl bg-[#F8F1E8] p-2.5 sm:p-3 text-center flex flex-col items-center">
+              <Users className="w-5 h-5 text-[#B57B14] mb-1.5" />
+              <span className="text-[11px] sm:text-xs font-medium text-[#2D211E] leading-tight">
+                Supports Artisans
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Related Crafts */}
+      {related.length > 0 && (
+        <section>
+          <h2 className="text-lg font-bold text-[#1F1614] mb-4">More Artisan Creations</h2>
+          <div className="grid grid-cols-1 min-[380px]:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+            {related.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onOpenProduct(item)}
+                className="bg-white rounded-2xl border border-[#EAE0D3] overflow-hidden text-left hover:-translate-y-0.5 hover:shadow-md transition-all"
+              >
+                <div className="aspect-square bg-[#F5ECE2]">
+                  <ProductMedia
+                    image={item.image}
+                    svgKey={item.svgKey}
+                    alt={item.title}
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+                <div className="p-3">
+                  <h3 className="text-sm font-semibold text-[#1F1614] truncate">{item.title}</h3>
+                  <p className="text-sm font-bold text-[#6B1A1E] mt-1 tabular-nums">
+                    ₹{item.price.toLocaleString('en-IN')}
+                  </p>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

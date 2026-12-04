@@ -1,0 +1,128 @@
+import type { CategoryId, Product, SvgArtKey } from './shared/catalog';
+
+export interface User {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  defaultPaymentMethod: string;
+  vipLevel: string;
+  creditScore: number;
+  balance: number;
+  accountStatus: 'active' | 'frozen';
+  createdAt: string;
+}
+
+export interface Address {
+  id: string;
+  label: string;
+  recipientName: string;
+  street: string;
+  city: string;
+  postalCode: string;
+  phone: string;
+  isDefault: boolean;
+}
+
+export interface CartItem {
+  productId: string;
+  quantity: number;
+}
+
+export interface WishlistEntry {
+  productId: string;
+  createdAt: string;
+}
+
+export interface OrderItem {
+  id: string;
+  productId: string;
+  title: string;
+  unitPrice: number;
+  quantity: number;
+  image?: string;
+  svgKey?: SvgArtKey;
+}
+
+export type OrderStatus = 'Order Placed' | 'Packed' | 'Shipped' | 'Delivered';
+
+export interface Order {
+  id: string;
+  status: OrderStatus;
+  subtotal: number;
+  shipping: number;
+  total: number;
+  paymentMethod: string;
+  shippingName: string;
+  shippingAddress: string;
+  courierName: string;
+  trackingCode: string;
+  expectedDelivery: string;
+  createdAt: string;
+  items: OrderItem[];
+}
+
+export interface AppNotification {
+  id: string;
+  title: string;
+  message: string;
+  isRead: boolean;
+  createdAt: string;
+}
+
+export type ViewKey =
+  | 'home'
+  | 'categories'
+  | 'product'
+  | 'cart'
+  | 'checkout'
+  | 'track-order'
+  | 'wishlist'
+  | 'profile';
+
+export type ProfileSubView =
+  | 'menu'
+  | 'edit-profile'
+  | 'orders'
+  | 'addresses'
+  | 'help'
+  | 'about';
+
+export interface HydratedCartItem {
+  product: Product;
+  quantity: number;
+}
+
+export type SelectedCategoryFilter = 'All' | CategoryId;
+
+export interface AdminUserRecord extends User {
+  orderCount: number;
+  addressCount: number;
+  wishlistCount: number;
+}
+
+export interface AdminAddressRecord extends Address {
+  userId: string;
+  userName: string;
+  userEmail: string;
+  userPhone: string;
+  latestTrackingCode: string | null;
+  latestOrderStatus: string | null;
+}
+
+export interface TrackingPointPhoto {
+  id: string;
+  addressId: string;
+  userId: string;
+  trackingCode: string;
+  checkpointStage: string;
+  hubLocation: string;
+  courierName: string;
+  productTitle: string;
+  photoUrl: string;
+  capturedAt: string;
+  recipientName: string;
+  street: string;
+  city: string;
+  postalCode: string;
+}

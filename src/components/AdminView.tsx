@@ -1,0 +1,1847 @@
+import { useEffect, useState } from 'react';
+import {
+  Camera,
+  Check,
+  Download,
+  Edit3,
+  Lock,
+  LogOut,
+  MapPin,
+  Minus,
+  Package,
+  Plus,
+  Search,
+  Shield,
+  Users,
+  X,
+} from 'lucide-react';
+import { api, setAdminToken } from '../lib/api';
+import { CATEGORIES, type CategoryId, type Product } from '../shared/catalog';
+import { formatIndianPhoneDisplay } from '../shared/phone';
+import type {
+  AdminAddressRecord,
+  AdminUserRecord,
+  TrackingPointPhoto,
+} from '../types';
+import { ProductMedia } from './ArtisanalArtwork';
+
+type AdminTab = 'users' | 'products' | 'addresses';
+
+const VIP_LEVELS = ['VIP 1', 'VIP 2', 'VIP 3', 'VIP 4', 'VIP 5'];
+const CHECKPOINT_STAGES = [
+  'Origin Dispatch Hub',
+  'Regional Transit Hub',
+  'Out for Delivery',
+  'Doorstep Delivered',
+];
+const PRESET_PRODUCT_IMAGES = [
+  {
+    label: 'Embroidered Cushion',
+    path: '/src/assets/images/product_embroidered_cushion_1796291370504.jpg',
+  },
+  {
+    label: 'Brass Elephant',
+    path: '/src/assets/images/product_brass_elephant_1796291370650.jpg',
+  },
+  {
+    label: 'Terracotta Pottery',
+    path: '/src/assets/images/product_terracotta_pottery_1796291371755.jpg',
+  },
+  {
+    label: 'Kundan Jhumka',
+    path: '/src/assets/images/product_kundan_jhumka_1796291372159.jpg',
+  },
+  {
+    label: 'Mughal Brass Lantern',
+    path: '/src/assets/images/product_brass_lantern_1796291372296.jpg',
+  },
+  {
+    label: 'Painted Clay Vase',
+    path: '/src/assets/images/hero_kalakart_artisan_1796291370173.jpg',
+  },
+];
+
+interface AdminViewProps {
+  hasAdminSession: boolean;
+  onAdminAuthChange: (authenticated: boolean) => void;
+  onCatalogUpdated: () => Promise<void>;
+  onCurrentUserMayHaveChanged: () => Promise<void>;
+  onBackToStore: () => void;
+}
+
+function formatDateTime(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso;
+  return parsed.toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+async function downloadCompositeTrackingPhoto(photo: TrackingPointPhoto) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1200;
+  canvas.height = 900;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  ctx.fillStyle = '#2C1B19';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  try {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error('Failed to load tracking photo'));
+      img.src = photo.photoUrl;
+    });
+    ctx.drawImage(img, 0, 0, 1200, 700);
+  } catch {
+    ctx.fillStyle = '#561317';
+    ctx.fillRect(0, 0, 1200, 700);
+  }
+
+  // Dark gradient footer stamp on image
+  const grad = ctx.createLinearGradient(0, 520, 0, 700);
+  grad.addColorStop(0, 'rgba(20, 12, 10, 0)');
+  grad.addColorStop(1, 'rgba(20, 12, 10, 0.92)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 520, 1200, 180);
+
+  ctx.fillStyle = '#2C1B19';
+  ctx.fillRect(0, 700, 1200, 200);
+
+  ctx.fillStyle = '#E6A82E';
+  ctx.font = 'bold 26px sans-serif';
+  ctx.fillText(
+    `KALAKART DELIVERY TRACKING POINT · ${photo.checkpointStage.toUpperCase()}`,
+    44,
+    746
+  );
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'bold 28px monospace';
+  ctx.fillText(`Tracking: ${photo.trackingCode}   |   ${photo.courierName}`, 44, 792);
+
+  ctx.fillStyle = '#F3D8A4';
+  ctx.font = '22px sans-serif';
+  ctx.fillText(
+    `Recipient: ${photo.recipientName} — ${photo.street}, ${photo.city} - ${photo.postalCode}`,
+    44,
+    834
+  );
+
+  ctx.fillStyle = '#DFCBB5';
+  ctx.font = '20px sans-serif';
+  ctx.fillText(
+    `Hub: ${photo.hubLocation} · Item: ${photo.productTitle} · Captured: ${formatDateTime(photo.capturedAt)}`,
+    44,
+    870
+  );
+
+  const dataUrl = canvas.toDataURL('image/png');
+  const link = document.createElement('a');
+  link.href = dataUrl;
+  link.download = `kalakart-tracking-${photo.trackingCode}.png`;
+  link.click();
+}
+
+export function AdminView({
+  hasAdminSession,
+  onAdminAuthChange,
+  onCatalogUpdated,
+  onCurrentUserMayHaveChanged,
+  onBackToStore,
+}: AdminViewProps) {
+  const [statusLoading, setStatusLoading] = useState(!hasAdminSession);
+  const [initialized, setInitialized] = useState(true);
+  const [usesEnvPasscode, setUsesEnvPasscode] = useState(false);
+  const [passcode, setPasscode] = useState('');
+  const [confirmPasscode, setConfirmPasscode] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+
+  const [activeTab, setActiveTab] = useState<AdminTab>('users');
+  const [notice, setNotice] = useState<string | null>(null);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+
+  // User Management state
+  const [userSearch, setUserSearch] = useState('');
+  const [users, setUsers] = useState<AdminUserRecord[]>([]);
+  const [usersLoading, setUsersLoading] = useState(false);
+  const [editingUser, setEditingUser] = useState<AdminUserRecord | null>(null);
+  const [userForm, setUserForm] = useState({
+    name: '',
+    email: '',
+    phone: '',
+    vipLevel: 'VIP 1',
+    creditScore: '100',
+    accountStatus: 'active' as 'active' | 'frozen',
+    balanceAction: 'add' as 'add' | 'deduct',
+    balanceAmount: '',
+    newPassword: '',
+  });
+  const [savingUser, setSavingUser] = useState(false);
+
+  // Product Management state
+  const [productSearch, setProductSearch] = useState('');
+  const [products, setProducts] = useState<Product[]>([]);
+  const [productsLoading, setProductsLoading] = useState(false);
+  const [productEditorMode, setProductEditorMode] = useState<'closed' | 'add' | 'edit'>('closed');
+  const [editingProductId, setEditingProductId] = useState<string | null>(null);
+  const [productForm, setProductForm] = useState({
+    code: '',
+    title: '',
+    category: 'Textiles' as CategoryId,
+    price: '',
+    originalPrice: '',
+    discountLabel: '',
+    artisan: '',
+    origin: '',
+    description: '',
+    materials: '',
+    dimensions: '',
+    featured: false,
+    wishlistOnly: true,
+    image: PRESET_PRODUCT_IMAGES[0].path,
+  });
+  const [savingProduct, setSavingProduct] = useState(false);
+
+  // Address Search & Tracking Photo state
+  const [addressSearch, setAddressSearch] = useState('');
+  const [addresses, setAddresses] = useState<AdminAddressRecord[]>([]);
+  const [addressesLoading, setAddressesLoading] = useState(false);
+  const [trackingPhotos, setTrackingPhotos] = useState<TrackingPointPhoto[]>([]);
+  const [selectedAddress, setSelectedAddress] = useState<AdminAddressRecord | null>(null);
+  const [photoStage, setPhotoStage] = useState(CHECKPOINT_STAGES[2]);
+  const [photoTrackingCode, setPhotoTrackingCode] = useState('');
+  const [photoCourier, setPhotoCourier] = useState('BlueDart Artisan Express');
+  const [photoProductTitle, setPhotoProductTitle] = useState('Handcrafted Artisan Parcel');
+  const [generatingPhoto, setGeneratingPhoto] = useState(false);
+  const [latestGeneratedPhoto, setLatestGeneratedPhoto] = useState<TrackingPointPhoto | null>(
+    null
+  );
+
+  useEffect(() => {
+    if (hasAdminSession) {
+      setStatusLoading(false);
+      return;
+    }
+    let mounted = true;
+    api
+      .adminStatus()
+      .then((res) => {
+        if (!mounted) return;
+        setInitialized(res.initialized);
+        setUsesEnvPasscode(res.usesEnvPasscode);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (mounted) setStatusLoading(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [hasAdminSession]);
+
+  async function loadUsers(query = userSearch) {
+    setUsersLoading(true);
+    setErrorBanner(null);
+    try {
+      const res = await api.adminGetUsers(query);
+      setUsers(res.users);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to load users.');
+    } finally {
+      setUsersLoading(false);
+    }
+  }
+
+  async function loadProducts() {
+    setProductsLoading(true);
+    setErrorBanner(null);
+    try {
+      const res = await api.adminGetProducts();
+      setProducts(res.products);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to load products.');
+    } finally {
+      setProductsLoading(false);
+    }
+  }
+
+  async function loadAddressesAndPhotos(query = addressSearch) {
+    setAddressesLoading(true);
+    setErrorBanner(null);
+    try {
+      const [addrRes, photoRes] = await Promise.all([
+        api.adminGetAddresses(query),
+        api.adminGetTrackingPhotos(),
+      ]);
+      setAddresses(addrRes.addresses);
+      setTrackingPhotos(photoRes.photos);
+      if (photoRes.photos.length > 0 && !latestGeneratedPhoto) {
+        setLatestGeneratedPhoto(photoRes.photos[0]);
+      }
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to load addresses.');
+    } finally {
+      setAddressesLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!hasAdminSession) return;
+    if (activeTab === 'users') {
+      loadUsers(userSearch);
+    } else if (activeTab === 'products') {
+      loadProducts();
+    } else if (activeTab === 'addresses') {
+      loadAddressesAndPhotos(addressSearch);
+    }
+  }, [hasAdminSession, activeTab]);
+
+  async function handleAdminSetupOrLogin(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthError(null);
+    if (!initialized && passcode !== confirmPasscode) {
+      setAuthError('Passcodes do not match.');
+      return;
+    }
+
+    setAuthSubmitting(true);
+    try {
+      const res = initialized
+        ? await api.adminLogin(passcode)
+        : await api.adminSetup(passcode);
+      setAdminToken(res.token);
+      setPasscode('');
+      setConfirmPasscode('');
+      setInitialized(true);
+      onAdminAuthChange(true);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Authentication failed.');
+    } finally {
+      setAuthSubmitting(false);
+    }
+  }
+
+  function handleAdminLogout() {
+    setAdminToken(null);
+    onAdminAuthChange(false);
+    setEditingUser(null);
+    setProductEditorMode('closed');
+    setSelectedAddress(null);
+  }
+
+  function startEditUser(u: AdminUserRecord) {
+    setEditingUser(u);
+    setUserForm({
+      name: u.name,
+      email: u.email,
+      phone: u.phone,
+      vipLevel: u.vipLevel,
+      creditScore: String(u.creditScore),
+      accountStatus: u.accountStatus === 'frozen' ? 'frozen' : 'active',
+      balanceAction: 'add',
+      balanceAmount: '',
+      newPassword: '',
+    });
+    setNotice(null);
+    setErrorBanner(null);
+  }
+
+  async function handleSaveUser(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingUser) return;
+    setNotice(null);
+    setErrorBanner(null);
+
+    const parsedAmount =
+      userForm.balanceAmount.trim() === '' ? 0 : Number(userForm.balanceAmount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount < 0) {
+      setErrorBanner('Balance amount must be 0 or greater.');
+      return;
+    }
+    if (
+      userForm.balanceAction === 'deduct' &&
+      parsedAmount > editingUser.balance
+    ) {
+      setErrorBanner('Cannot deduct more than the user current balance.');
+      return;
+    }
+
+    setSavingUser(true);
+    try {
+      const res = await api.adminUpdateUser(editingUser.id, {
+        name: userForm.name,
+        phone: userForm.phone,
+        vipLevel: userForm.vipLevel,
+        creditScore: parseInt(userForm.creditScore, 10),
+        accountStatus: userForm.accountStatus,
+        balanceAction: userForm.balanceAction,
+        balanceAmount: parsedAmount,
+        ...(userForm.newPassword ? { newPassword: userForm.newPassword } : {}),
+      });
+      setUsers((prev) => prev.map((u) => (u.id === res.user.id ? res.user : u)));
+      setEditingUser(res.user);
+      setUserForm((prev) => ({
+        ...prev,
+        vipLevel: res.user.vipLevel,
+        creditScore: String(res.user.creditScore),
+        accountStatus: res.user.accountStatus === 'frozen' ? 'frozen' : 'active',
+        balanceAmount: '',
+        newPassword: '',
+      }));
+      try {
+        const channel = new BroadcastChannel('kalakart-account-sync');
+        channel.postMessage({
+          userId: res.user.id,
+          accountStatus: res.user.accountStatus,
+        });
+        channel.close();
+      } catch {
+        // BroadcastChannel unavailable in older contexts
+      }
+      await onCurrentUserMayHaveChanged();
+      setNotice(`Updated user ${res.user.name}.`);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Could not update user.');
+    } finally {
+      setSavingUser(false);
+    }
+  }
+
+  function openAddProductForm() {
+    const nextNum = 101 + products.length;
+    setProductEditorMode('add');
+    setEditingProductId(null);
+    setProductForm({
+      code: `KK-${nextNum}`,
+      title: '',
+      category: 'Textiles',
+      price: '',
+      originalPrice: '',
+      discountLabel: '',
+      artisan: '',
+      origin: '',
+      description: '',
+      materials: '',
+      dimensions: '',
+      featured: false,
+      wishlistOnly: true,
+      image: PRESET_PRODUCT_IMAGES[0].path,
+    });
+    setNotice(null);
+    setErrorBanner(null);
+  }
+
+  function openEditProductForm(p: Product) {
+    setProductEditorMode('edit');
+    setEditingProductId(p.id);
+    setProductForm({
+      code: p.code,
+      title: p.title,
+      category: p.category,
+      price: String(p.price),
+      originalPrice: p.originalPrice ? String(p.originalPrice) : '',
+      discountLabel: p.discountLabel ?? '',
+      artisan: p.artisan,
+      origin: p.origin,
+      description: p.description,
+      materials: p.materials,
+      dimensions: p.dimensions,
+      featured: p.featured,
+      wishlistOnly: Boolean(p.wishlistOnly),
+      image: p.image ?? PRESET_PRODUCT_IMAGES[0].path,
+    });
+    setNotice(null);
+    setErrorBanner(null);
+  }
+
+  async function handleSaveProduct(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingProduct(true);
+    setNotice(null);
+    setErrorBanner(null);
+
+    const payload = {
+      code: productForm.code.trim().toUpperCase(),
+      title: productForm.title.trim(),
+      category: productForm.category,
+      price: parseInt(productForm.price, 10),
+      originalPrice: productForm.originalPrice.trim()
+        ? parseInt(productForm.originalPrice, 10)
+        : null,
+      discountLabel: productForm.discountLabel.trim() || undefined,
+      artisan: productForm.artisan.trim(),
+      origin: productForm.origin.trim(),
+      description: productForm.description.trim(),
+      materials: productForm.materials.trim(),
+      dimensions: productForm.dimensions.trim(),
+      featured: productForm.wishlistOnly ? false : productForm.featured,
+      wishlistOnly: productForm.wishlistOnly,
+      image: productForm.image.trim() || undefined,
+    };
+
+    try {
+      if (productEditorMode === 'add') {
+        const res = await api.adminCreateProduct(payload);
+        setProducts((prev) => [...prev, res.product]);
+        setNotice(`Added product ${res.product.code} — ${res.product.title}.`);
+      } else if (productEditorMode === 'edit' && editingProductId) {
+        const res = await api.adminUpdateProduct(editingProductId, payload);
+        setProducts((prev) =>
+          prev.map((item) => (item.id === res.product.id ? res.product : item))
+        );
+        setNotice(`Updated product ${res.product.code} — ${res.product.title}.`);
+      }
+      setProductEditorMode('closed');
+      setEditingProductId(null);
+      await onCatalogUpdated();
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to save product.');
+    } finally {
+      setSavingProduct(false);
+    }
+  }
+
+  function openGeneratePhotoForAddress(addr: AdminAddressRecord) {
+    setSelectedAddress(addr);
+    setPhotoTrackingCode(addr.latestTrackingCode ?? '');
+    setPhotoStage(
+      addr.latestOrderStatus === 'Delivered'
+        ? 'Doorstep Delivered'
+        : addr.latestOrderStatus === 'Packed'
+          ? 'Origin Dispatch Hub'
+          : 'Out for Delivery'
+    );
+    setNotice(null);
+    setErrorBanner(null);
+  }
+
+  async function handleGenerateTrackingPhoto(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedAddress) return;
+    setGeneratingPhoto(true);
+    setNotice(null);
+    setErrorBanner(null);
+    try {
+      const res = await api.adminGenerateTrackingPhoto(selectedAddress.id, {
+        checkpointStage: photoStage,
+        trackingCode: photoTrackingCode.trim() || undefined,
+        courierName: photoCourier.trim() || undefined,
+        productTitle: photoProductTitle.trim() || undefined,
+      });
+      setLatestGeneratedPhoto(res.photo);
+      setTrackingPhotos((prev) => [res.photo, ...prev]);
+      setNotice(
+        `Generated delivery tracking point photo for ${res.photo.recipientName} (${res.photo.trackingCode}).`
+      );
+    } catch (err) {
+      setErrorBanner(
+        err instanceof Error ? err.message : 'Could not generate tracking photo.'
+      );
+    } finally {
+      setGeneratingPhoto(false);
+    }
+  }
+
+  if (!hasAdminSession) {
+    return (
+      <div className="max-w-md mx-auto py-6 pb-12">
+        <div className="bg-white rounded-3xl border border-[#E7DACB] p-6 sm:p-8 shadow-sm space-y-5">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-[#6B1A1E] text-white flex items-center justify-center shrink-0">
+              <Shield className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="font-display text-2xl font-bold text-[#1F1614]">
+                {statusLoading
+                  ? 'Admin Portal'
+                  : initialized
+                    ? 'Admin Sign In'
+                    : 'Claim Admin Passcode'}
+              </h1>
+              <p className="text-xs text-[#76615A]">
+                Manage users, product catalog, and delivery tracking photos
+              </p>
+            </div>
+          </div>
+
+          {authError && (
+            <div
+              role="alert"
+              className="rounded-xl bg-[#FDF2F2] border border-[#F2C6C6] px-4 py-2.5 text-sm text-[#8A1C1C]"
+            >
+              {authError}
+            </div>
+          )}
+
+          {!statusLoading && (
+            <form onSubmit={handleAdminSetupOrLogin} className="space-y-4">
+              {!initialized && !usesEnvPasscode && (
+                <p className="text-xs text-[#5A423B] bg-[#FAF4EC] border border-[#E7DACB] rounded-xl p-3 leading-relaxed">
+                  First-time setup: create your Admin passcode below. You can also set{' '}
+                  <span className="font-mono font-semibold">ADMIN_PASSCODE</span> in Settings → Secrets.
+                </p>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-[#5A423B] mb-1.5">
+                  Admin Passcode
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={passcode}
+                  onChange={(e) => setPasscode(e.target.value)}
+                  placeholder="Enter at least 6 characters"
+                  className="w-full min-h-[44px] px-4 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                />
+              </div>
+
+              {!initialized && !usesEnvPasscode && (
+                <div>
+                  <label className="block text-xs font-semibold text-[#5A423B] mb-1.5">
+                    Confirm Admin Passcode
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={confirmPasscode}
+                    onChange={(e) => setConfirmPasscode(e.target.value)}
+                    placeholder="Re-enter admin passcode"
+                    className="w-full min-h-[44px] px-4 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                  />
+                </div>
+              )}
+
+              <div className="flex items-center gap-3 pt-1">
+                <button
+                  type="submit"
+                  disabled={authSubmitting}
+                  className="flex-1 min-h-[46px] rounded-xl bg-[#6B1A1E] hover:bg-[#541216] disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Lock className="w-4 h-4" />
+                  <span>
+                    {authSubmitting
+                      ? 'Verifying...'
+                      : initialized
+                        ? 'Enter Admin Portal'
+                        : 'Save & Enter Admin'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onBackToStore}
+                  className="min-h-[46px] px-4 rounded-xl border border-[#DFD0C0] text-sm font-medium text-[#5A423B] hover:bg-[#FAF4EC]"
+                >
+                  Store
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const filteredProducts = products.filter((p) => {
+    const q = productSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      p.code.toLowerCase().includes(q) ||
+      p.title.toLowerCase().includes(q) ||
+      p.category.toLowerCase().includes(q) ||
+      p.artisan.toLowerCase().includes(q)
+    );
+  });
+
+  return (
+    <div className="space-y-6 pb-10">
+      {/* Top Admin Header */}
+      <div className="bg-[#2C1B19] text-white rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-[#6B1A1E] border border-[#E6A82E]/40 flex items-center justify-center shrink-0">
+            <Shield className="w-5 h-5 text-[#F3D8A4]" />
+          </div>
+          <div>
+            <h1 className="text-lg font-semibold leading-tight">KalaKart Admin</h1>
+            <p className="text-xs text-[#DFCBB5]">
+              User management, product catalog, and delivery tracking photos
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleAdminLogout}
+          className="min-h-[40px] px-4 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold flex items-center gap-2 self-start sm:self-auto whitespace-nowrap transition-colors"
+        >
+          <LogOut className="w-4 h-4" />
+          <span>Lock Admin</span>
+        </button>
+      </div>
+
+      {/* Segmented Navigation Tabs */}
+      <div className="flex flex-wrap items-center gap-2 p-1.5 bg-[#EFE4D6] rounded-2xl w-full sm:w-fit">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('users');
+            setNotice(null);
+            setErrorBanner(null);
+          }}
+          className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
+            activeTab === 'users'
+              ? 'bg-[#6B1A1E] text-white shadow-xs'
+              : 'text-[#5A423B] hover:text-[#1F1614]'
+          }`}
+        >
+          <Users className="w-4 h-4" />
+          <span>Users</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('products');
+            setNotice(null);
+            setErrorBanner(null);
+          }}
+          className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
+            activeTab === 'products'
+              ? 'bg-[#6B1A1E] text-white shadow-xs'
+              : 'text-[#5A423B] hover:text-[#1F1614]'
+          }`}
+        >
+          <Package className="w-4 h-4" />
+          <span>Products</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('addresses');
+            setNotice(null);
+            setErrorBanner(null);
+          }}
+          className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
+            activeTab === 'addresses'
+              ? 'bg-[#6B1A1E] text-white shadow-xs'
+              : 'text-[#5A423B] hover:text-[#1F1614]'
+          }`}
+        >
+          <MapPin className="w-4 h-4" />
+          <span>Address &amp; Tracking Photo</span>
+        </button>
+      </div>
+
+      {notice && (
+        <div className="rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] px-4 py-3 text-sm text-[#065F46] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Check className="w-4 h-4 shrink-0" />
+            <span>{notice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            aria-label="Dismiss message"
+            className="p-1 rounded-lg hover:bg-[#D1FAE5]"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {errorBanner && (
+        <div
+          role="alert"
+          className="rounded-xl bg-[#FDF2F2] border border-[#F2C6C6] px-4 py-3 text-sm text-[#8A1C1C]"
+        >
+          {errorBanner}
+        </div>
+      )}
+
+      {/* TAB 1: USER MANAGEMENT */}
+      {activeTab === 'users' && (
+        <div className="grid lg:grid-cols-12 gap-6 items-start">
+          <div className={`${editingUser ? 'lg:col-span-7' : 'lg:col-span-12'} space-y-4`}>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                loadUsers(userSearch);
+              }}
+              className="flex flex-col sm:flex-row gap-2"
+            >
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-[#76615A] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={userSearch}
+                  onChange={(e) => setUserSearch(e.target.value)}
+                  placeholder="Search users by name, phone, VIP, or status..."
+                  className="w-full min-h-[44px] pl-10 pr-4 rounded-xl bg-white border border-[#E7DACB] text-sm"
+                />
+              </div>
+              <button
+                type="submit"
+                className="min-h-[44px] px-5 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-xs sm:text-sm font-semibold whitespace-nowrap"
+              >
+                Search
+              </button>
+            </form>
+
+            <div className="bg-white rounded-2xl border border-[#E7DACB] overflow-hidden">
+              {usersLoading ? (
+                <div className="p-8 text-center text-sm text-[#76615A]">
+                  Loading users...
+                </div>
+              ) : users.length === 0 ? (
+                <div className="p-8 text-center text-sm text-[#76615A]">
+                  No registered users match your search.
+                </div>
+              ) : (
+                <>
+                  {/* Mobile Card List */}
+                  <div className="md:hidden divide-y divide-[#F2E7DA] tabular-nums">
+                    {users.map((u) => {
+                      const selected = editingUser?.id === u.id;
+                      const isFrozen = u.accountStatus === 'frozen';
+                      return (
+                        <div
+                          key={u.id}
+                          className={`p-4 space-y-2.5 ${selected ? 'bg-[#6B1A1E]/5' : ''}`}
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="font-semibold text-sm text-[#1F1614] truncate">
+                                {u.name}
+                              </p>
+                              <p className="text-xs text-[#5A423B] mt-0.5">
+                                {u.phone ? formatIndianPhoneDisplay(u.phone) : '—'}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => startEditUser(u)}
+                              className="min-h-[38px] px-3 rounded-lg border border-[#DFD0C0] hover:bg-[#FAF4EC] text-xs font-semibold text-[#6B1A1E] inline-flex items-center gap-1.5 shrink-0"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              <span>Manage</span>
+                            </button>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                            <span className="font-semibold text-[#6B1A1E]">{u.vipLevel}</span>
+                            {isFrozen ? (
+                              <span className="inline-flex items-center gap-1 font-semibold text-[#9B1C1C]">
+                                <Lock className="w-3.5 h-3.5" />
+                                <span>Frozen</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 font-semibold text-[#1B6B3A]">
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Active</span>
+                              </span>
+                            )}
+                            <span className="text-[#5A423B]">Credit: {u.creditScore}</span>
+                            <span className="font-semibold text-[#1F1614]">
+                              Balance: ₹{u.balance.toLocaleString('en-IN')}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Desktop Table */}
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-sm">
+                      <thead>
+                        <tr className="border-b border-[#EFE4D6] bg-[#FAF4EC] text-xs font-semibold text-[#5A423B]">
+                          <th className="py-3 px-4">User</th>
+                          <th className="py-3 px-4">Phone</th>
+                          <th className="py-3 px-4">VIP</th>
+                          <th className="py-3 px-4">Status</th>
+                          <th className="py-3 px-4 text-right">Credit</th>
+                          <th className="py-3 px-4 text-right">Balance</th>
+                          <th className="py-3 px-4 text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#F2E7DA] tabular-nums">
+                        {users.map((u) => {
+                          const selected = editingUser?.id === u.id;
+                          const isFrozen = u.accountStatus === 'frozen';
+                          return (
+                            <tr
+                              key={u.id}
+                              className={selected ? 'bg-[#6B1A1E]/5' : 'hover:bg-[#FCF9F5]'}
+                            >
+                              <td className="py-3 px-4">
+                                <p className="font-semibold text-[#1F1614]">{u.name}</p>
+                                <p className="text-xs text-[#76615A]">
+                                  Orders: {u.orderCount} · Addresses: {u.addressCount}
+                                </p>
+                              </td>
+                              <td className="py-3 px-4 text-xs text-[#4B3934] whitespace-nowrap">
+                                {u.phone ? formatIndianPhoneDisplay(u.phone) : '—'}
+                              </td>
+                              <td className="py-3 px-4 text-xs font-semibold text-[#6B1A1E] whitespace-nowrap">
+                                {u.vipLevel}
+                              </td>
+                              <td className="py-3 px-4 text-xs font-semibold whitespace-nowrap">
+                                {isFrozen ? (
+                                  <span className="inline-flex items-center gap-1 text-[#9B1C1C]">
+                                    <Lock className="w-3.5 h-3.5" />
+                                    <span>Frozen</span>
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 text-[#1B6B3A]">
+                                    <Check className="w-3.5 h-3.5" />
+                                    <span>Active</span>
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-3 px-4 text-right font-medium text-[#1F1614]">
+                                {u.creditScore}
+                              </td>
+                              <td className="py-3 px-4 text-right font-semibold text-[#1F1614]">
+                                ₹{u.balance.toLocaleString('en-IN')}
+                              </td>
+                              <td className="py-3 px-4 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => startEditUser(u)}
+                                  className="min-h-[36px] px-3 rounded-lg border border-[#DFD0C0] hover:bg-[#FAF4EC] text-xs font-semibold text-[#6B1A1E] inline-flex items-center gap-1.5"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                  <span>Manage</span>
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+
+          {editingUser && (() => {
+            const rawAdj =
+              userForm.balanceAmount.trim() === ''
+                ? 0
+                : Number(userForm.balanceAmount);
+            const validAdj = Number.isFinite(rawAdj) && rawAdj >= 0 ? rawAdj : 0;
+            const previewBalance =
+              userForm.balanceAction === 'deduct'
+                ? Math.round((editingUser.balance - validAdj) * 100) / 100
+                : Math.round((editingUser.balance + validAdj) * 100) / 100;
+
+            return (
+              <form
+                onSubmit={handleSaveUser}
+                className="lg:col-span-5 bg-white rounded-2xl border border-[#E7DACB] p-5 sm:p-6 space-y-4"
+              >
+                <div className="flex items-center justify-between border-b border-[#EFE4D6] pb-3">
+                  <div>
+                    <h2 className="text-base font-bold text-[#1F1614]">
+                      Manage User
+                    </h2>
+                    <p className="text-xs text-[#76615A] tabular-nums">
+                      Orders: {editingUser.orderCount} · Addresses: {editingUser.addressCount} · Wishlist: {editingUser.wishlistCount}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEditingUser(null)}
+                    aria-label="Close user editor"
+                    className="min-w-[36px] min-h-[36px] rounded-lg hover:bg-[#FAF4EC] flex items-center justify-center"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#5A423B] mb-1">
+                      Username
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      minLength={2}
+                      value={userForm.name}
+                      onChange={(e) =>
+                        setUserForm((prev) => ({ ...prev, name: e.target.value }))
+                      }
+                      className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#5A423B] mb-1">
+                      India Phone Number
+                    </label>
+                    <input
+                      type="tel"
+                      required
+                      value={userForm.phone}
+                      onChange={(e) =>
+                        setUserForm((prev) => ({ ...prev, phone: e.target.value }))
+                      }
+                      placeholder="+91 9876543210"
+                      className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#5A423B] mb-1">
+                      VIP Input
+                    </label>
+                    <input
+                      type="text"
+                      list="vip-level-options"
+                      required
+                      maxLength={24}
+                      value={userForm.vipLevel}
+                      onChange={(e) =>
+                        setUserForm((prev) => ({ ...prev, vipLevel: e.target.value }))
+                      }
+                      placeholder="e.g., VIP 1"
+                      className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                    />
+                    <datalist id="vip-level-options">
+                      {VIP_LEVELS.map((vip) => (
+                        <option key={vip} value={vip} />
+                      ))}
+                    </datalist>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#5A423B] mb-1">
+                      Credit Score (0–100)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      required
+                      value={userForm.creditScore}
+                      onChange={(e) =>
+                        setUserForm((prev) => ({ ...prev, creditScore: e.target.value }))
+                      }
+                      className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#5A423B] mb-1.5">
+                    Account Status (Active / Frozen)
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      aria-pressed={userForm.accountStatus === 'active'}
+                      onClick={() =>
+                        setUserForm((prev) => ({ ...prev, accountStatus: 'active' }))
+                      }
+                      className={`min-h-[42px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                        userForm.accountStatus === 'active'
+                          ? 'bg-[#1B6B3A] border-[#1B6B3A] text-white'
+                          : 'bg-[#FCF9F5] border-[#DFD0C0] text-[#4B3934] hover:bg-[#FAF4EC]'
+                      }`}
+                    >
+                      <Check className="w-4 h-4" />
+                      <span>Active User</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={userForm.accountStatus === 'frozen'}
+                      onClick={() =>
+                        setUserForm((prev) => ({ ...prev, accountStatus: 'frozen' }))
+                      }
+                      className={`min-h-[42px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                        userForm.accountStatus === 'frozen'
+                          ? 'bg-[#9B1C1C] border-[#9B1C1C] text-white'
+                          : 'bg-[#FCF9F5] border-[#DFD0C0] text-[#4B3934] hover:bg-[#FAF4EC]'
+                      }`}
+                    >
+                      <Lock className="w-4 h-4" />
+                      <span>Frozen User</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[#E7DACB] bg-[#FCF9F5] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between text-xs tabular-nums">
+                    <span className="font-semibold text-[#5A423B]">
+                      Balance Adjustment
+                    </span>
+                    <span className="text-[#5A423B]">
+                      Current:{' '}
+                      <strong className="text-[#1F1614]">
+                        ₹{editingUser.balance.toLocaleString('en-IN')}
+                      </strong>
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      aria-pressed={userForm.balanceAction === 'add'}
+                      onClick={() =>
+                        setUserForm((prev) => ({ ...prev, balanceAction: 'add' }))
+                      }
+                      className={`min-h-[40px] px-3 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                        userForm.balanceAction === 'add'
+                          ? 'bg-[#6B1A1E] border-[#6B1A1E] text-white'
+                          : 'bg-white border-[#DFD0C0] text-[#4B3934] hover:bg-[#FAF4EC]'
+                      }`}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Balance</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={userForm.balanceAction === 'deduct'}
+                      onClick={() =>
+                        setUserForm((prev) => ({ ...prev, balanceAction: 'deduct' }))
+                      }
+                      className={`min-h-[40px] px-3 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                        userForm.balanceAction === 'deduct'
+                          ? 'bg-[#6B1A1E] border-[#6B1A1E] text-white'
+                          : 'bg-white border-[#DFD0C0] text-[#4B3934] hover:bg-[#FAF4EC]'
+                      }`}
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                      <span>Deduct Balance</span>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={userForm.balanceAmount}
+                      onChange={(e) =>
+                        setUserForm((prev) => ({
+                          ...prev,
+                          balanceAmount: e.target.value,
+                        }))
+                      }
+                      placeholder="Enter amount (₹)"
+                      className="flex-1 min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-white text-sm tabular-nums"
+                    />
+                    <div className="text-right text-xs tabular-nums shrink-0">
+                      <p className="text-[#76615A]">After Save</p>
+                      <p
+                        className={`font-bold ${
+                          previewBalance < 0 ? 'text-[#9B1C1C]' : 'text-[#1F1614]'
+                        }`}
+                      >
+                        ₹{previewBalance.toLocaleString('en-IN')}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#5A423B] mb-1">
+                    Reset Password (Optional)
+                  </label>
+                  <input
+                    type="password"
+                    minLength={6}
+                    value={userForm.newPassword}
+                    onChange={(e) =>
+                      setUserForm((prev) => ({ ...prev, newPassword: e.target.value }))
+                    }
+                    placeholder="Leave blank to keep"
+                    className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={savingUser}
+                  className="w-full min-h-[46px] rounded-xl bg-[#6B1A1E] hover:bg-[#541216] disabled:opacity-60 text-white text-sm font-semibold transition-colors"
+                >
+                  {savingUser ? 'Saving User...' : 'Save User Details'}
+                </button>
+              </form>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* TAB 2: PRODUCT MANAGEMENT (ADD & EDIT) */}
+      {activeTab === 'products' && (
+        <div className="grid lg:grid-cols-12 gap-6 items-start">
+          <div
+            className={`${
+              productEditorMode !== 'closed' ? 'lg:col-span-7' : 'lg:col-span-12'
+            } space-y-4`}
+          >
+            <div className="flex flex-col sm:flex-row gap-3 sm:items-center justify-between">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-[#76615A] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={productSearch}
+                  onChange={(e) => setProductSearch(e.target.value)}
+                  placeholder="Filter products by code, title, category, or artisan..."
+                  className="w-full min-h-[44px] pl-10 pr-4 rounded-xl bg-white border border-[#E7DACB] text-sm"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={openAddProductForm}
+                className="min-h-[44px] px-5 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add New Product</span>
+              </button>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-[#E7DACB] overflow-hidden">
+              {productsLoading ? (
+                <div className="p-8 text-center text-sm text-[#76615A]">
+                  Loading products...
+                </div>
+              ) : filteredProducts.length === 0 ? (
+                <div className="p-8 text-center text-sm text-[#76615A]">
+                  No products found.
+                </div>
+              ) : (
+                <div className="divide-y divide-[#F2E7DA]">
+                  {filteredProducts.map((p) => (
+                    <div
+                      key={p.id}
+                      className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 hover:bg-[#FCF9F5]"
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-14 h-14 rounded-xl overflow-hidden bg-[#F5ECE2] border border-[#E7DACB] shrink-0">
+                          <ProductMedia
+                            image={p.image}
+                            svgKey={p.svgKey}
+                            alt={p.title}
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-[#76615A] tabular-nums truncate">
+                            Code: {p.code} · {p.category} · {p.origin}
+                            {p.wishlistOnly ? ' · Wishlist Code Search Only' : ''}
+                          </p>
+                          <p className="text-sm sm:text-base font-bold text-[#1F1614] truncate">
+                            {p.title}
+                          </p>
+                          <p className="text-xs font-semibold text-[#6B1A1E] tabular-nums">
+                            ₹{p.price.toLocaleString('en-IN')}{' '}
+                            <span className="text-[#76615A] font-normal">
+                              · {p.artisan}
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => openEditProductForm(p)}
+                        className="min-h-[38px] px-3.5 rounded-lg border border-[#DFD0C0] hover:bg-[#FAF4EC] text-xs font-semibold text-[#6B1A1E] inline-flex items-center justify-center gap-1.5 self-start sm:self-auto shrink-0"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {productEditorMode !== 'closed' && (
+            <form
+              onSubmit={handleSaveProduct}
+              className="lg:col-span-5 bg-white rounded-2xl border border-[#E7DACB] p-5 sm:p-6 space-y-4"
+            >
+              <div className="flex items-center justify-between border-b border-[#EFE4D6] pb-3">
+                <h2 className="text-base font-bold text-[#1F1614]">
+                  {productEditorMode === 'add' ? 'Add New Product' : 'Edit Product Detail'}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setProductEditorMode('closed')}
+                  aria-label="Close product form"
+                  className="min-w-[36px] min-h-[36px] rounded-lg hover:bg-[#FAF4EC] flex items-center justify-center"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#5A423B] mb-1">
+                    Code
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={productForm.code}
+                    onChange={(e) =>
+                      setProductForm((prev) => ({ ...prev, code: e.target.value }))
+                    }
+                    placeholder="KK-110"
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm uppercase tabular-nums"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-[#5A423B] mb-1">
+                    Category
+                  </label>
+                  <select
+                    value={productForm.category}
+                    onChange={(e) =>
+                      setProductForm((prev) => ({
+                        ...prev,
+                        category: e.target.value as CategoryId,
+                      }))
+                    }
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                  >
+                    {CATEGORIES.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#5A423B] mb-1">
+                  Product Title
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  value={productForm.title}
+                  onChange={(e) =>
+                    setProductForm((prev) => ({ ...prev, title: e.target.value }))
+                  }
+                  placeholder="e.g., Handwoven Banarasi Cushion"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#5A423B] mb-1">
+                    Price (₹)
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    value={productForm.price}
+                    onChange={(e) =>
+                      setProductForm((prev) => ({ ...prev, price: e.target.value }))
+                    }
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#5A423B] mb-1">
+                    Original (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={productForm.originalPrice}
+                    onChange={(e) =>
+                      setProductForm((prev) => ({
+                        ...prev,
+                        originalPrice: e.target.value,
+                      }))
+                    }
+                    placeholder="Optional"
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#5A423B] mb-1">
+                    Discount Tag
+                  </label>
+                  <input
+                    type="text"
+                    value={productForm.discountLabel}
+                    onChange={(e) =>
+                      setProductForm((prev) => ({
+                        ...prev,
+                        discountLabel: e.target.value,
+                      }))
+                    }
+                    placeholder="15% OFF"
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#5A423B] mb-1">
+                    Artisan Guild
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={productForm.artisan}
+                    onChange={(e) =>
+                      setProductForm((prev) => ({ ...prev, artisan: e.target.value }))
+                    }
+                    placeholder="e.g., Jaipur Craft Collective"
+                    className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#5A423B] mb-1">
+                    Origin Region
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={productForm.origin}
+                    onChange={(e) =>
+                      setProductForm((prev) => ({ ...prev, origin: e.target.value }))
+                    }
+                    placeholder="e.g., Jaipur, Rajasthan"
+                    className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#5A423B] mb-1">
+                    Materials
+                  </label>
+                  <input
+                    type="text"
+                    value={productForm.materials}
+                    onChange={(e) =>
+                      setProductForm((prev) => ({ ...prev, materials: e.target.value }))
+                    }
+                    placeholder="Organic cotton, brass, etc."
+                    className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#5A423B] mb-1">
+                    Dimensions
+                  </label>
+                  <input
+                    type="text"
+                    value={productForm.dimensions}
+                    onChange={(e) =>
+                      setProductForm((prev) => ({ ...prev, dimensions: e.target.value }))
+                    }
+                    placeholder="e.g., 30 cm x 30 cm"
+                    className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#5A423B] mb-1">
+                  Product Image Preset or URL
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-2">
+                  {PRESET_PRODUCT_IMAGES.map((preset) => (
+                    <button
+                      key={preset.path}
+                      type="button"
+                      onClick={() =>
+                        setProductForm((prev) => ({ ...prev, image: preset.path }))
+                      }
+                      className={`p-1.5 rounded-xl border text-[11px] font-medium truncate transition-colors ${
+                        productForm.image === preset.path
+                          ? 'border-[#6B1A1E] bg-[#6B1A1E]/10 text-[#6B1A1E]'
+                          : 'border-[#E7DACB] text-[#5A423B] hover:bg-[#FAF4EC]'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="text"
+                  value={productForm.image}
+                  onChange={(e) =>
+                    setProductForm((prev) => ({ ...prev, image: e.target.value }))
+                  }
+                  placeholder="/src/assets/images/... or https://..."
+                  className="w-full min-h-[40px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#5A423B] mb-1">
+                  Description
+                </label>
+                <textarea
+                  required
+                  rows={3}
+                  value={productForm.description}
+                  onChange={(e) =>
+                    setProductForm((prev) => ({ ...prev, description: e.target.value }))
+                  }
+                  placeholder="Describe craftsmanship and details..."
+                  className="w-full p-3 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <label className="flex items-center gap-2.5 text-sm text-[#1F1614] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={productForm.wishlistOnly}
+                    onChange={(e) =>
+                      setProductForm((prev) => ({
+                        ...prev,
+                        wishlistOnly: e.target.checked,
+                        featured: e.target.checked ? false : prev.featured,
+                      }))
+                    }
+                    className="w-4 h-4 accent-[#6B1A1E]"
+                  />
+                  <span>Wishlist code search only (hide from Product list)</span>
+                </label>
+
+                {!productForm.wishlistOnly && (
+                  <label className="flex items-center gap-2.5 text-sm text-[#1F1614] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={productForm.featured}
+                      onChange={(e) =>
+                        setProductForm((prev) => ({ ...prev, featured: e.target.checked }))
+                      }
+                      className="w-4 h-4 accent-[#6B1A1E]"
+                    />
+                    <span>Show in Home Featured Products</span>
+                  </label>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingProduct}
+                className="w-full min-h-[46px] rounded-xl bg-[#6B1A1E] hover:bg-[#541216] disabled:opacity-60 text-white text-sm font-semibold transition-colors"
+              >
+                {savingProduct
+                  ? 'Saving Product...'
+                  : productEditorMode === 'add'
+                    ? 'Create Product'
+                    : 'Save Product Changes'}
+              </button>
+            </form>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: ADDRESS SEARCH & DELIVERY TRACKING POINT PHOTO */}
+      {activeTab === 'addresses' && (
+        <div className="grid lg:grid-cols-12 gap-6 items-start">
+          {/* Address Search & List */}
+          <div className="lg:col-span-6 space-y-4">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                loadAddressesAndPhotos(addressSearch);
+              }}
+              className="flex flex-col sm:flex-row gap-2"
+            >
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-[#76615A] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={addressSearch}
+                  onChange={(e) => setAddressSearch(e.target.value)}
+                  placeholder="Search user address by name, phone, street, city, or PIN..."
+                  className="w-full min-h-[44px] pl-10 pr-4 rounded-xl bg-white border border-[#E7DACB] text-sm"
+                />
+              </div>
+              <button
+                type="submit"
+                className="min-h-[44px] px-5 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-xs sm:text-sm font-semibold whitespace-nowrap"
+              >
+                Search
+              </button>
+            </form>
+
+            <div className="space-y-3">
+              {addressesLoading ? (
+                <div className="bg-white rounded-2xl border border-[#E7DACB] p-8 text-center text-sm text-[#76615A]">
+                  Searching user addresses...
+                </div>
+              ) : addresses.length === 0 ? (
+                <div className="bg-white rounded-2xl border border-[#E7DACB] p-8 text-center text-sm text-[#76615A]">
+                  No saved user addresses match your search. Users can add addresses during checkout or in Profile → My Addresses.
+                </div>
+              ) : (
+                addresses.map((addr) => {
+                  const isSelected = selectedAddress?.id === addr.id;
+                  return (
+                    <div
+                      key={addr.id}
+                      className={`bg-white rounded-2xl border p-4 space-y-3 transition-colors ${
+                        isSelected ? 'border-[#6B1A1E] bg-[#6B1A1E]/[0.02]' : 'border-[#E7DACB]'
+                      }`}
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                        <div className="min-w-0 space-y-1">
+                          <p className="text-xs text-[#76615A]">
+                            Account: <span className="font-semibold text-[#1F1614]">{addr.userName}</span>{' '}
+                            {addr.userPhone ? `(${formatIndianPhoneDisplay(addr.userPhone)})` : ''}
+                          </p>
+                          <p className="text-sm font-bold text-[#1F1614]">
+                            {addr.recipientName} · {addr.label}
+                          </p>
+                          <p className="text-xs text-[#4B3934]">
+                            {addr.street}, {addr.city} - <span className="tabular-nums">{addr.postalCode}</span>
+                          </p>
+                          {addr.phone && (
+                            <p className="text-xs text-[#76615A] tabular-nums">
+                              Phone: {formatIndianPhoneDisplay(addr.phone)}
+                            </p>
+                          )}
+                          {addr.latestTrackingCode && (
+                            <p className="text-xs text-[#6B1A1E] font-medium tabular-nums">
+                              Latest Tracking: {addr.latestTrackingCode} ({addr.latestOrderStatus})
+                            </p>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => openGeneratePhotoForAddress(addr)}
+                          className="min-h-[40px] px-3.5 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors self-start"
+                        >
+                          <Camera className="w-4 h-4" />
+                          <span>Generate Photo</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          {/* Delivery Tracking Point Photo Generator & Preview */}
+          <div className="lg:col-span-6 space-y-5">
+            {selectedAddress && (
+              <form
+                onSubmit={handleGenerateTrackingPhoto}
+                className="bg-white rounded-2xl border border-[#E7DACB] p-5 space-y-4"
+              >
+                <div className="flex items-center justify-between border-b border-[#EFE4D6] pb-3">
+                  <div>
+                    <h2 className="text-base font-bold text-[#1F1614]">
+                      Generate Delivery Tracking Point Photo
+                    </h2>
+                    <p className="text-xs text-[#76615A]">
+                      {selectedAddress.recipientName} · {selectedAddress.city} ({selectedAddress.postalCode})
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedAddress(null)}
+                    aria-label="Close generator"
+                    className="min-w-[36px] min-h-[36px] rounded-lg hover:bg-[#FAF4EC] flex items-center justify-center"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#5A423B] mb-1">
+                      Tracking Checkpoint
+                    </label>
+                    <select
+                      value={photoStage}
+                      onChange={(e) => setPhotoStage(e.target.value)}
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                    >
+                      {CHECKPOINT_STAGES.map((stage) => (
+                        <option key={stage} value={stage}>
+                          {stage}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#5A423B] mb-1">
+                      Tracking Code
+                    </label>
+                    <input
+                      type="text"
+                      value={photoTrackingCode}
+                      onChange={(e) => setPhotoTrackingCode(e.target.value)}
+                      placeholder="Auto-generate BD-..."
+                      className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#5A423B] mb-1">
+                      Courier Partner
+                    </label>
+                    <input
+                      type="text"
+                      value={photoCourier}
+                      onChange={(e) => setPhotoCourier(e.target.value)}
+                      className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#5A423B] mb-1">
+                      Parcel Product Detail
+                    </label>
+                    <input
+                      type="text"
+                      value={photoProductTitle}
+                      onChange={(e) => setPhotoProductTitle(e.target.value)}
+                      className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={generatingPhoto}
+                  className="w-full min-h-[46px] rounded-xl bg-[#6B1A1E] hover:bg-[#541216] disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span>
+                    {generatingPhoto
+                      ? 'Generating Tracking Photo...'
+                      : 'Generate Tracking Point Photo'}
+                  </span>
+                </button>
+              </form>
+            )}
+
+            {latestGeneratedPhoto ? (
+              <div className="bg-white rounded-2xl border border-[#E7DACB] overflow-hidden shadow-xs">
+                <div className="relative aspect-[4/3] bg-[#2C1B19]">
+                  <img
+                    src={latestGeneratedPhoto.photoUrl}
+                    alt={`Delivery tracking point for ${latestGeneratedPhoto.recipientName}`}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent p-4 text-white">
+                    <p className="text-xs font-semibold text-[#F3D8A4] tabular-nums">
+                      {latestGeneratedPhoto.checkpointStage} · {latestGeneratedPhoto.trackingCode}
+                    </p>
+                    <p className="text-sm font-bold mt-0.5">
+                      {latestGeneratedPhoto.recipientName} — {latestGeneratedPhoto.street},{' '}
+                      {latestGeneratedPhoto.city} - {latestGeneratedPhoto.postalCode}
+                    </p>
+                    <p className="text-xs text-white/80 mt-0.5 tabular-nums">
+                      {latestGeneratedPhoto.hubLocation} · {formatDateTime(latestGeneratedPhoto.capturedAt)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="p-4 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[#1F1614] truncate">
+                      {latestGeneratedPhoto.productTitle}
+                    </p>
+                    <p className="text-xs text-[#76615A] truncate">
+                      Courier: {latestGeneratedPhoto.courierName}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => downloadCompositeTrackingPhoto(latestGeneratedPhoto)}
+                    className="min-h-[40px] px-4 rounded-xl border border-[#DFD0C0] hover:bg-[#FAF4EC] text-xs font-semibold text-[#6B1A1E] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Download PNG</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="bg-white rounded-2xl border border-[#E7DACB] p-8 text-center space-y-2">
+                <Camera className="w-8 h-8 text-[#6B1A1E] mx-auto" />
+                <p className="font-semibold text-sm text-[#1F1614]">
+                  Select a user address to generate a tracking point photo
+                </p>
+                <p className="text-xs text-[#76615A]">
+                  Click Generate Photo on any address on the left to capture a stamped courier hub or doorstep tracking point photo.
+                </p>
+              </div>
+            )}
+
+            {trackingPhotos.length > 1 && (
+              <div className="bg-white rounded-2xl border border-[#E7DACB] p-4 space-y-3">
+                <h3 className="text-xs font-bold text-[#5A423B]">
+                  Recent Tracking Point Photos ({trackingPhotos.length})
+                </h3>
+                <div className="space-y-2 max-h-64 overflow-y-auto">
+                  {trackingPhotos.map((tp) => (
+                    <button
+                      key={tp.id}
+                      type="button"
+                      onClick={() => setLatestGeneratedPhoto(tp)}
+                      className={`w-full text-left p-2.5 rounded-xl border flex items-center gap-3 transition-colors ${
+                        latestGeneratedPhoto?.id === tp.id
+                          ? 'border-[#6B1A1E] bg-[#6B1A1E]/5'
+                          : 'border-[#EFE4D6] hover:bg-[#FAF4EC]'
+                      }`}
+                    >
+                      <img
+                        src={tp.photoUrl}
+                        alt={tp.checkpointStage}
+                        referrerPolicy="no-referrer"
+                        className="w-12 h-10 rounded-lg object-cover shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold text-[#1F1614] truncate tabular-nums">
+                          {tp.trackingCode} · {tp.checkpointStage}
+                        </p>
+                        <p className="text-[11px] text-[#76615A] truncate">
+                          {tp.recipientName} — {tp.city} ({tp.postalCode})
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
