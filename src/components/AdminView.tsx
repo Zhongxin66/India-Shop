@@ -21,12 +21,14 @@ import { CATEGORIES, type CategoryId, type Product } from '../shared/catalog';
 import { formatIndianPhoneDisplay } from '../shared/phone';
 import type {
   AdminAddressRecord,
+  AdminRole,
   AdminUserRecord,
+  StaffAccessConfig,
   TrackingPointPhoto,
 } from '../types';
 import { ProductMedia } from './ArtisanalArtwork';
 
-type AdminTab = 'users' | 'products' | 'addresses';
+type AdminTab = 'users' | 'products' | 'addresses' | 'staff';
 
 const VIP_LEVELS = ['VIP 1', 'VIP 2', 'VIP 3', 'VIP 4', 'VIP 5'];
 const CHECKPOINT_STAGES = [
@@ -166,9 +168,22 @@ export function AdminView({
   const [authError, setAuthError] = useState<string | null>(null);
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
+  const [adminRole, setAdminRole] = useState<AdminRole>('admin');
+  const [staffAllowSensitive, setStaffAllowSensitive] = useState(true);
   const [activeTab, setActiveTab] = useState<AdminTab>('users');
   const [notice, setNotice] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+
+  // Staff Access settings (Full Admin only)
+  const [staffConfig, setStaffConfig] = useState<StaffAccessConfig>({
+    staffConfigured: false,
+    staffUsesEnvPasscode: false,
+    allowSensitiveUserEdits: true,
+  });
+  const [staffConfigLoading, setStaffConfigLoading] = useState(false);
+  const [newStaffPasscode, setNewStaffPasscode] = useState('');
+  const [staffAllowSensitiveDraft, setStaffAllowSensitiveDraft] = useState(true);
+  const [savingStaffConfig, setSavingStaffConfig] = useState(false);
 
   // User Management state
   const [userSearch, setUserSearch] = useState('');
@@ -256,10 +271,81 @@ export function AdminView({
     try {
       const res = await api.adminGetUsers(query);
       setUsers(res.users);
+      if (res.role) {
+        setAdminRole(res.role);
+      }
+      if (res.staffPermissions) {
+        setStaffAllowSensitive(res.staffPermissions.allowSensitiveUserEdits);
+      }
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Failed to load users.');
     } finally {
       setUsersLoading(false);
+    }
+  }
+
+  async function loadStaffConfig() {
+    setStaffConfigLoading(true);
+    setErrorBanner(null);
+    try {
+      const cfg = await api.adminGetStaffConfig();
+      setStaffConfig(cfg);
+      setStaffAllowSensitiveDraft(cfg.allowSensitiveUserEdits);
+      setStaffAllowSensitive(cfg.allowSensitiveUserEdits);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to load staff settings.');
+    } finally {
+      setStaffConfigLoading(false);
+    }
+  }
+
+  async function handleSaveStaffConfig(e: React.FormEvent) {
+    e.preventDefault();
+    setNotice(null);
+    setErrorBanner(null);
+    const trimmedPasscode = newStaffPasscode.trim();
+    if (trimmedPasscode && (trimmedPasscode.length < 6 || trimmedPasscode.length > 128)) {
+      setErrorBanner('Staff passcode must be 6–128 characters.');
+      return;
+    }
+
+    setSavingStaffConfig(true);
+    try {
+      const updated = await api.adminUpdateStaffConfig({
+        ...(trimmedPasscode ? { staffPasscode: trimmedPasscode } : {}),
+        allowSensitiveUserEdits: staffAllowSensitiveDraft,
+      });
+      setStaffConfig(updated);
+      setStaffAllowSensitive(updated.allowSensitiveUserEdits);
+      setNewStaffPasscode('');
+      setNotice(
+        trimmedPasscode
+          ? 'Staff passcode and permissions updated.'
+          : 'Staff user permissions updated.'
+      );
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Could not update staff access.');
+    } finally {
+      setSavingStaffConfig(false);
+    }
+  }
+
+  async function handleClearStaffPasscode() {
+    setNotice(null);
+    setErrorBanner(null);
+    setSavingStaffConfig(true);
+    try {
+      const updated = await api.adminUpdateStaffConfig({
+        clearStaffPasscode: true,
+        allowSensitiveUserEdits: staffAllowSensitiveDraft,
+      });
+      setStaffConfig(updated);
+      setNewStaffPasscode('');
+      setNotice('Staff passcode removed. Staff login is now disabled.');
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Could not disable staff login.');
+    } finally {
+      setSavingStaffConfig(false);
     }
   }
 
@@ -298,14 +384,20 @@ export function AdminView({
 
   useEffect(() => {
     if (!hasAdminSession) return;
+    if (adminRole === 'staff' && activeTab !== 'users') {
+      setActiveTab('users');
+      return;
+    }
     if (activeTab === 'users') {
       loadUsers(userSearch);
     } else if (activeTab === 'products') {
       loadProducts();
     } else if (activeTab === 'addresses') {
       loadAddressesAndPhotos(addressSearch);
+    } else if (activeTab === 'staff') {
+      loadStaffConfig();
     }
-  }, [hasAdminSession, activeTab]);
+  }, [hasAdminSession, activeTab, adminRole]);
 
   async function handleAdminSetupOrLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -321,6 +413,9 @@ export function AdminView({
         ? await api.adminLogin(passcode)
         : await api.adminSetup(passcode);
       setAdminToken(res.token);
+      setAdminRole(res.role);
+      setStaffAllowSensitive(res.staffPermissions?.allowSensitiveUserEdits ?? true);
+      setActiveTab('users');
       setPasscode('');
       setConfirmPasscode('');
       setInitialized(true);
@@ -334,10 +429,13 @@ export function AdminView({
 
   function handleAdminLogout() {
     setAdminToken(null);
+    setAdminRole('admin');
+    setActiveTab('users');
     onAdminAuthChange(false);
     setEditingUser(null);
     setProductEditorMode('closed');
     setSelectedAddress(null);
+    setNewStaffPasscode('');
   }
 
   function startEditUser(u: AdminUserRecord) {
@@ -363,18 +461,21 @@ export function AdminView({
     setNotice(null);
     setErrorBanner(null);
 
+    const canEditSensitive = adminRole === 'admin' || staffAllowSensitive;
     const parsedAmount =
       userForm.balanceAmount.trim() === '' ? 0 : Number(userForm.balanceAmount);
-    if (!Number.isFinite(parsedAmount) || parsedAmount < 0) {
-      setErrorBanner('Balance amount must be 0 or greater.');
-      return;
-    }
-    if (
-      userForm.balanceAction === 'deduct' &&
-      parsedAmount > editingUser.balance
-    ) {
-      setErrorBanner('Cannot deduct more than the user current balance.');
-      return;
+    if (canEditSensitive) {
+      if (!Number.isFinite(parsedAmount) || parsedAmount < 0) {
+        setErrorBanner('Balance amount must be 0 or greater.');
+        return;
+      }
+      if (
+        userForm.balanceAction === 'deduct' &&
+        parsedAmount > editingUser.balance
+      ) {
+        setErrorBanner('Cannot deduct more than the user current balance.');
+        return;
+      }
     }
 
     setSavingUser(true);
@@ -384,10 +485,14 @@ export function AdminView({
         phone: userForm.phone,
         vipLevel: userForm.vipLevel,
         creditScore: parseInt(userForm.creditScore, 10),
-        accountStatus: userForm.accountStatus,
-        balanceAction: userForm.balanceAction,
-        balanceAmount: parsedAmount,
-        ...(userForm.newPassword ? { newPassword: userForm.newPassword } : {}),
+        ...(canEditSensitive
+          ? {
+              accountStatus: userForm.accountStatus,
+              balanceAction: userForm.balanceAction,
+              balanceAmount: parsedAmount,
+              ...(userForm.newPassword ? { newPassword: userForm.newPassword } : {}),
+            }
+          : {}),
       });
       setUsers((prev) => prev.map((u) => (u.id === res.user.id ? res.user : u)));
       setEditingUser(res.user);
@@ -610,11 +715,13 @@ export function AdminView({
                 {statusLoading
                   ? 'Admin Portal'
                   : initialized
-                    ? 'Admin Sign In'
+                    ? 'Admin & Staff Sign In'
                     : 'Claim Admin Passcode'}
               </h1>
               <p className="text-xs text-[#76615A]">
-                Manage users, product catalog, and delivery tracking photos
+                {initialized
+                  ? 'Enter your Full Admin passcode or limited Staff passcode'
+                  : 'Create your primary Full Admin passcode'}
               </p>
             </div>
           </div>
@@ -639,7 +746,7 @@ export function AdminView({
 
               <div>
                 <label className="block text-xs font-semibold text-[#5A423B] mb-1.5">
-                  Admin Passcode
+                  {initialized ? 'Admin or Staff Passcode' : 'Admin Passcode'}
                 </label>
                 <input
                   type="password"
@@ -719,9 +826,26 @@ export function AdminView({
             <Shield className="w-5 h-5 text-[#F3D8A4]" />
           </div>
           <div>
-            <h1 className="text-lg font-semibold leading-tight">KalaKart Admin</h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-lg font-semibold leading-tight">
+                {adminRole === 'staff' ? 'KalaKart Staff Console' : 'KalaKart Admin'}
+              </h1>
+              <span
+                className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold ${
+                  adminRole === 'staff'
+                    ? 'bg-[#E6A82E] text-[#1F1614]'
+                    : 'bg-white/15 text-[#F3D8A4]'
+                }`}
+              >
+                {adminRole === 'staff' ? 'Staff · Users Only' : 'Full Admin'}
+              </span>
+            </div>
             <p className="text-xs text-[#DFCBB5]">
-              User management, product catalog, and delivery tracking photos
+              {adminRole === 'staff'
+                ? staffAllowSensitive
+                  ? 'User management access only (profile, VIP, balance & freeze controls)'
+                  : 'User management access only (basic profile details)'
+                : 'User management, product catalog, delivery tracking photos & staff access'}
             </p>
           </div>
         </div>
@@ -732,7 +856,7 @@ export function AdminView({
           className="min-h-[40px] px-4 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold flex items-center gap-2 self-start sm:self-auto whitespace-nowrap transition-colors"
         >
           <LogOut className="w-4 h-4" />
-          <span>Lock Admin</span>
+          <span>{adminRole === 'staff' ? 'Sign Out' : 'Lock Admin'}</span>
         </button>
       </div>
 
@@ -755,39 +879,60 @@ export function AdminView({
           <span>Users</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab('products');
-            setNotice(null);
-            setErrorBanner(null);
-          }}
-          className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
-            activeTab === 'products'
-              ? 'bg-[#6B1A1E] text-white shadow-xs'
-              : 'text-[#5A423B] hover:text-[#1F1614]'
-          }`}
-        >
-          <Package className="w-4 h-4" />
-          <span>Products</span>
-        </button>
+        {adminRole === 'admin' && (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('products');
+                setNotice(null);
+                setErrorBanner(null);
+              }}
+              className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
+                activeTab === 'products'
+                  ? 'bg-[#6B1A1E] text-white shadow-xs'
+                  : 'text-[#5A423B] hover:text-[#1F1614]'
+              }`}
+            >
+              <Package className="w-4 h-4" />
+              <span>Products</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab('addresses');
-            setNotice(null);
-            setErrorBanner(null);
-          }}
-          className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
-            activeTab === 'addresses'
-              ? 'bg-[#6B1A1E] text-white shadow-xs'
-              : 'text-[#5A423B] hover:text-[#1F1614]'
-          }`}
-        >
-          <MapPin className="w-4 h-4" />
-          <span>Address &amp; Tracking Photo</span>
-        </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('addresses');
+                setNotice(null);
+                setErrorBanner(null);
+              }}
+              className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
+                activeTab === 'addresses'
+                  ? 'bg-[#6B1A1E] text-white shadow-xs'
+                  : 'text-[#5A423B] hover:text-[#1F1614]'
+              }`}
+            >
+              <MapPin className="w-4 h-4" />
+              <span>Address &amp; Tracking Photo</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('staff');
+                setNotice(null);
+                setErrorBanner(null);
+              }}
+              className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
+                activeTab === 'staff'
+                  ? 'bg-[#6B1A1E] text-white shadow-xs'
+                  : 'text-[#5A423B] hover:text-[#1F1614]'
+              }`}
+            >
+              <Shield className="w-4 h-4" />
+              <span>Staff Access</span>
+            </button>
+          </>
+        )}
       </div>
 
       {notice && (
@@ -1092,133 +1237,141 @@ export function AdminView({
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-[#5A423B] mb-1.5">
-                    Account Status (Active / Frozen)
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      aria-pressed={userForm.accountStatus === 'active'}
-                      onClick={() =>
-                        setUserForm((prev) => ({ ...prev, accountStatus: 'active' }))
-                      }
-                      className={`min-h-[42px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
-                        userForm.accountStatus === 'active'
-                          ? 'bg-[#1B6B3A] border-[#1B6B3A] text-white'
-                          : 'bg-[#FCF9F5] border-[#DFD0C0] text-[#4B3934] hover:bg-[#FAF4EC]'
-                      }`}
-                    >
-                      <Check className="w-4 h-4" />
-                      <span>Active User</span>
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={userForm.accountStatus === 'frozen'}
-                      onClick={() =>
-                        setUserForm((prev) => ({ ...prev, accountStatus: 'frozen' }))
-                      }
-                      className={`min-h-[42px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
-                        userForm.accountStatus === 'frozen'
-                          ? 'bg-[#9B1C1C] border-[#9B1C1C] text-white'
-                          : 'bg-[#FCF9F5] border-[#DFD0C0] text-[#4B3934] hover:bg-[#FAF4EC]'
-                      }`}
-                    >
-                      <Lock className="w-4 h-4" />
-                      <span>Frozen User</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="rounded-xl border border-[#E7DACB] bg-[#FCF9F5] p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between text-xs tabular-nums">
-                    <span className="font-semibold text-[#5A423B]">
-                      Balance Adjustment
-                    </span>
-                    <span className="text-[#5A423B]">
-                      Current:{' '}
-                      <strong className="text-[#1F1614]">
-                        ₹{editingUser.balance.toLocaleString('en-IN')}
-                      </strong>
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      aria-pressed={userForm.balanceAction === 'add'}
-                      onClick={() =>
-                        setUserForm((prev) => ({ ...prev, balanceAction: 'add' }))
-                      }
-                      className={`min-h-[40px] px-3 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
-                        userForm.balanceAction === 'add'
-                          ? 'bg-[#6B1A1E] border-[#6B1A1E] text-white'
-                          : 'bg-white border-[#DFD0C0] text-[#4B3934] hover:bg-[#FAF4EC]'
-                      }`}
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Add Balance</span>
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={userForm.balanceAction === 'deduct'}
-                      onClick={() =>
-                        setUserForm((prev) => ({ ...prev, balanceAction: 'deduct' }))
-                      }
-                      className={`min-h-[40px] px-3 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
-                        userForm.balanceAction === 'deduct'
-                          ? 'bg-[#6B1A1E] border-[#6B1A1E] text-white'
-                          : 'bg-white border-[#DFD0C0] text-[#4B3934] hover:bg-[#FAF4EC]'
-                      }`}
-                    >
-                      <Minus className="w-3.5 h-3.5" />
-                      <span>Deduct Balance</span>
-                    </button>
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    <input
-                      type="number"
-                      min={0}
-                      step="0.01"
-                      value={userForm.balanceAmount}
-                      onChange={(e) =>
-                        setUserForm((prev) => ({
-                          ...prev,
-                          balanceAmount: e.target.value,
-                        }))
-                      }
-                      placeholder="Enter amount (₹)"
-                      className="flex-1 min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-white text-sm tabular-nums"
-                    />
-                    <div className="text-right text-xs tabular-nums shrink-0">
-                      <p className="text-[#76615A]">After Save</p>
-                      <p
-                        className={`font-bold ${
-                          previewBalance < 0 ? 'text-[#9B1C1C]' : 'text-[#1F1614]'
-                        }`}
-                      >
-                        ₹{previewBalance.toLocaleString('en-IN')}
-                      </p>
+                {adminRole === 'admin' || staffAllowSensitive ? (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#5A423B] mb-1.5">
+                        Account Status (Active / Frozen)
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          aria-pressed={userForm.accountStatus === 'active'}
+                          onClick={() =>
+                            setUserForm((prev) => ({ ...prev, accountStatus: 'active' }))
+                          }
+                          className={`min-h-[42px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                            userForm.accountStatus === 'active'
+                              ? 'bg-[#1B6B3A] border-[#1B6B3A] text-white'
+                              : 'bg-[#FCF9F5] border-[#DFD0C0] text-[#4B3934] hover:bg-[#FAF4EC]'
+                          }`}
+                        >
+                          <Check className="w-4 h-4" />
+                          <span>Active User</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={userForm.accountStatus === 'frozen'}
+                          onClick={() =>
+                            setUserForm((prev) => ({ ...prev, accountStatus: 'frozen' }))
+                          }
+                          className={`min-h-[42px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                            userForm.accountStatus === 'frozen'
+                              ? 'bg-[#9B1C1C] border-[#9B1C1C] text-white'
+                              : 'bg-[#FCF9F5] border-[#DFD0C0] text-[#4B3934] hover:bg-[#FAF4EC]'
+                          }`}
+                        >
+                          <Lock className="w-4 h-4" />
+                          <span>Frozen User</span>
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-[#5A423B] mb-1">
-                    Reset Password (Optional)
-                  </label>
-                  <input
-                    type="password"
-                    minLength={6}
-                    value={userForm.newPassword}
-                    onChange={(e) =>
-                      setUserForm((prev) => ({ ...prev, newPassword: e.target.value }))
-                    }
-                    placeholder="Leave blank to keep"
-                    className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
-                  />
-                </div>
+                    <div className="rounded-xl border border-[#E7DACB] bg-[#FCF9F5] p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between text-xs tabular-nums">
+                        <span className="font-semibold text-[#5A423B]">
+                          Balance Adjustment
+                        </span>
+                        <span className="text-[#5A423B]">
+                          Current:{' '}
+                          <strong className="text-[#1F1614]">
+                            ₹{editingUser.balance.toLocaleString('en-IN')}
+                          </strong>
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          aria-pressed={userForm.balanceAction === 'add'}
+                          onClick={() =>
+                            setUserForm((prev) => ({ ...prev, balanceAction: 'add' }))
+                          }
+                          className={`min-h-[40px] px-3 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                            userForm.balanceAction === 'add'
+                              ? 'bg-[#6B1A1E] border-[#6B1A1E] text-white'
+                              : 'bg-white border-[#DFD0C0] text-[#4B3934] hover:bg-[#FAF4EC]'
+                          }`}
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Add Balance</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={userForm.balanceAction === 'deduct'}
+                          onClick={() =>
+                            setUserForm((prev) => ({ ...prev, balanceAction: 'deduct' }))
+                          }
+                          className={`min-h-[40px] px-3 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                            userForm.balanceAction === 'deduct'
+                              ? 'bg-[#6B1A1E] border-[#6B1A1E] text-white'
+                              : 'bg-white border-[#DFD0C0] text-[#4B3934] hover:bg-[#FAF4EC]'
+                          }`}
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                          <span>Deduct Balance</span>
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-3">
+                        <input
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          value={userForm.balanceAmount}
+                          onChange={(e) =>
+                            setUserForm((prev) => ({
+                              ...prev,
+                              balanceAmount: e.target.value,
+                            }))
+                          }
+                          placeholder="Enter amount (₹)"
+                          className="flex-1 min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-white text-sm tabular-nums"
+                        />
+                        <div className="text-right text-xs tabular-nums shrink-0">
+                          <p className="text-[#76615A]">After Save</p>
+                          <p
+                            className={`font-bold ${
+                              previewBalance < 0 ? 'text-[#9B1C1C]' : 'text-[#1F1614]'
+                            }`}
+                          >
+                            ₹{previewBalance.toLocaleString('en-IN')}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-[#5A423B] mb-1">
+                        Reset Password (Optional)
+                      </label>
+                      <input
+                        type="password"
+                        minLength={6}
+                        value={userForm.newPassword}
+                        onChange={(e) =>
+                          setUserForm((prev) => ({ ...prev, newPassword: e.target.value }))
+                        }
+                        placeholder="Leave blank to keep"
+                        className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div className="rounded-xl border border-[#E7DACB] bg-[#FAF4EC] p-3.5 text-xs text-[#5A423B] leading-relaxed">
+                    Basic profile mode is active. Balance adjustments, freeze status, and password resets require Full Admin access.
+                  </div>
+                )}
 
                 <button
                   type="submit"
@@ -1234,7 +1387,7 @@ export function AdminView({
       )}
 
       {/* TAB 2: PRODUCT MANAGEMENT (ADD & EDIT) */}
-      {activeTab === 'products' && (
+      {adminRole === 'admin' && activeTab === 'products' && (
         <div className="grid lg:grid-cols-12 gap-6 items-start">
           <div
             className={`${
@@ -1640,7 +1793,7 @@ export function AdminView({
       )}
 
       {/* TAB 3: ADDRESS SEARCH & DELIVERY TRACKING POINT PHOTO */}
-      {activeTab === 'addresses' && (
+      {adminRole === 'admin' && activeTab === 'addresses' && (
         <div className="grid lg:grid-cols-12 gap-6 items-start">
           {/* Address Search & List */}
           <div className="lg:col-span-6 space-y-4">
@@ -1917,6 +2070,126 @@ export function AdminView({
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* TAB 4: STAFF ACCESS SETTINGS (FULL ADMIN ONLY) */}
+      {adminRole === 'admin' && activeTab === 'staff' && (
+        <div className="max-w-2xl bg-white rounded-2xl border border-[#E7DACB] p-5 sm:p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#EFE4D6] pb-4">
+            <div>
+              <h2 className="text-base font-bold text-[#1F1614]">
+                Staff Login &amp; User-Only Permissions
+              </h2>
+              <p className="text-xs text-[#76615A] mt-0.5">
+                Create a separate Staff passcode so team members can sign in at /admin and manage users without access to Products or Addresses.
+              </p>
+            </div>
+            <span
+              className={`px-3 py-1 rounded-lg text-xs font-semibold shrink-0 self-start ${
+                staffConfig.staffConfigured
+                  ? 'bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0]'
+                  : 'bg-[#FAF4EC] text-[#76615A] border border-[#E7DACB]'
+              }`}
+            >
+              {staffConfig.staffConfigured ? 'Staff Login Active' : 'Staff Login Disabled'}
+            </span>
+          </div>
+
+          {staffConfigLoading ? (
+            <p className="text-sm text-[#76615A] py-4">Loading staff settings...</p>
+          ) : (
+            <form onSubmit={handleSaveStaffConfig} className="space-y-5">
+              <div className="space-y-2.5">
+                <label className="block text-xs font-semibold text-[#5A423B]">
+                  What can Staff edit inside User Management?
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => setStaffAllowSensitiveDraft(true)}
+                  className={`w-full text-left p-3.5 rounded-xl border transition-colors ${
+                    staffAllowSensitiveDraft
+                      ? 'border-[#6B1A1E] bg-[#6B1A1E]/5'
+                      : 'border-[#E7DACB] hover:bg-[#FAF4EC]'
+                  }`}
+                >
+                  <p className="text-sm font-semibold text-[#1F1614]">
+                    All User Details (Including Balance &amp; Freeze Status)
+                  </p>
+                  <p className="text-xs text-[#5A423B] mt-0.5">
+                    Staff can edit username, phone, VIP, credit score, balance add/deduct, active/frozen status, and reset user passwords.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setStaffAllowSensitiveDraft(false)}
+                  className={`w-full text-left p-3.5 rounded-xl border transition-colors ${
+                    !staffAllowSensitiveDraft
+                      ? 'border-[#6B1A1E] bg-[#6B1A1E]/5'
+                      : 'border-[#E7DACB] hover:bg-[#FAF4EC]'
+                  }`}
+                >
+                  <p className="text-sm font-semibold text-[#1F1614]">
+                    Basic Profile Details Only
+                  </p>
+                  <p className="text-xs text-[#5A423B] mt-0.5">
+                    Staff can only view users and edit username, phone, VIP level, and credit score. Balance, freeze status, and password reset stay locked to Full Admin.
+                  </p>
+                </button>
+              </div>
+
+              {staffConfig.staffUsesEnvPasscode ? (
+                <div className="rounded-xl bg-[#FAF4EC] border border-[#E7DACB] p-3.5 text-xs text-[#5A423B]">
+                  Staff passcode is currently managed by the{' '}
+                  <span className="font-mono font-semibold">STAFF_ADMIN_PASSCODE</span>{' '}
+                  environment variable on the server.
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-semibold text-[#5A423B] mb-1.5">
+                    {staffConfig.staffConfigured
+                      ? 'New Staff Passcode (leave blank to keep existing)'
+                      : 'Set Staff Passcode (6+ characters)'}
+                  </label>
+                  <input
+                    type="password"
+                    minLength={6}
+                    value={newStaffPasscode}
+                    onChange={(e) => setNewStaffPasscode(e.target.value)}
+                    placeholder={
+                      staffConfig.staffConfigured
+                        ? 'Enter new passcode to replace current staff passcode'
+                        : 'Enter a passcode to share with staff'
+                    }
+                    className="w-full min-h-[44px] px-4 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                  />
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="submit"
+                  disabled={savingStaffConfig}
+                  className="min-h-[46px] px-6 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] disabled:opacity-60 text-white text-sm font-semibold transition-colors"
+                >
+                  {savingStaffConfig ? 'Saving...' : 'Save Staff Settings'}
+                </button>
+
+                {staffConfig.staffConfigured && !staffConfig.staffUsesEnvPasscode && (
+                  <button
+                    type="button"
+                    disabled={savingStaffConfig}
+                    onClick={handleClearStaffPasscode}
+                    className="min-h-[46px] px-4 rounded-xl border border-[#F2C6C6] bg-[#FDF2F2] hover:bg-[#FBE4E4] text-xs font-semibold text-[#8A1C1C] transition-colors"
+                  >
+                    Disable Staff Login
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
         </div>
       )}
     </div>

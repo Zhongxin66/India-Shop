@@ -25,6 +25,10 @@ export interface AuthedRequest extends Request {
   authUser?: AuthUser;
 }
 
+export interface AdminRequest extends Request {
+  adminRole?: 'admin' | 'staff';
+}
+
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(password, salt, 64).toString('hex');
@@ -50,7 +54,7 @@ interface TokenPayload {
   sub: string;
   phone?: string;
   email?: string;
-  role?: 'customer' | 'admin';
+  role?: 'customer' | 'admin' | 'staff';
   exp: number;
 }
 
@@ -75,11 +79,11 @@ export function signAuthToken(userId: string, phone: string): string {
   return `${encodedPayload}.${signature}`;
 }
 
-export function signAdminToken(): string {
+export function signAdminToken(role: 'admin' | 'staff' = 'admin'): string {
   const payload: TokenPayload = {
-    sub: 'admin',
-    phone: 'admin',
-    role: 'admin',
+    sub: role,
+    phone: role,
+    role,
     exp: Date.now() + TOKEN_TTL_MS,
   };
   const encodedPayload = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
@@ -200,7 +204,33 @@ export function requireAuth(req: AuthedRequest, res: Response, next: NextFunctio
   });
 }
 
-export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
+export function requireAdminOrStaff(
+  req: AdminRequest,
+  res: Response,
+  next: NextFunction
+): void {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Admin authentication required.' });
+    return;
+  }
+
+  const token = authHeader.slice('Bearer '.length).trim();
+  const payload = verifyAuthToken(token);
+  if (
+    !payload ||
+    (payload.role !== 'admin' && payload.role !== 'staff') ||
+    payload.sub !== payload.role
+  ) {
+    res.status(403).json({ error: 'Admin or staff privileges required.' });
+    return;
+  }
+
+  req.adminRole = payload.role;
+  next();
+}
+
+export function requireAdmin(req: AdminRequest, res: Response, next: NextFunction): void {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     res.status(401).json({ error: 'Admin authentication required.' });
@@ -210,9 +240,10 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction): v
   const token = authHeader.slice('Bearer '.length).trim();
   const payload = verifyAuthToken(token);
   if (!payload || payload.role !== 'admin' || payload.sub !== 'admin') {
-    res.status(403).json({ error: 'Admin privileges required.' });
+    res.status(403).json({ error: 'Full admin privileges required.' });
     return;
   }
 
+  req.adminRole = 'admin';
   next();
 }

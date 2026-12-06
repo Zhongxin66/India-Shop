@@ -5,9 +5,11 @@ import express from 'express';
 import {
   hashPassword,
   requireAdmin,
+  requireAdminOrStaff,
   signAdminToken,
   verifyFixedSecret,
   verifyPassword,
+  type AdminRequest,
 } from './auth.ts';
 import { db, uploadsDir } from './db.ts';
 import {
@@ -163,15 +165,47 @@ function getStoredAdminHash(): string | null {
   return row?.value ?? null;
 }
 
+function getEnvStaffPasscode(): string {
+  return typeof process.env.STAFF_ADMIN_PASSCODE === 'string'
+    ? process.env.STAFF_ADMIN_PASSCODE.trim()
+    : '';
+}
+
+function getStoredStaffHash(): string | null {
+  const row = db
+    .prepare("SELECT value FROM admin_settings WHERE key = 'staff_passcode_hash'")
+    .get() as { value: string } | undefined;
+  return row?.value ?? null;
+}
+
+function getStaffAllowSensitiveEdits(): boolean {
+  const row = db
+    .prepare("SELECT value FROM admin_settings WHERE key = 'staff_allow_sensitive_user_edits'")
+    .get() as { value: string } | undefined;
+  return row?.value !== 'false';
+}
+
+function upsertAdminSetting(key: string, value: string): void {
+  db.prepare(
+    `INSERT INTO admin_settings (key, value, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+  ).run(key, value, new Date().toISOString());
+}
+
 export const adminRouter = express.Router();
 
-// Check whether Admin is initialized
+// Check whether Admin & Staff login are initialized
 adminRouter.get('/status', (_req, res) => {
   const envPass = getEnvAdminPasscode();
   const storedHash = getStoredAdminHash();
+  const envStaffPass = getEnvStaffPasscode();
+  const storedStaffHash = getStoredStaffHash();
   res.json({
     initialized: Boolean(envPass || storedHash),
     usesEnvPasscode: Boolean(envPass),
+    staffConfigured: Boolean(envStaffPass || storedStaffHash),
+    staffUsesEnvPasscode: Boolean(envStaffPass),
   });
 });
 
@@ -198,22 +232,22 @@ adminRouter.post('/setup', (req, res) => {
   }
 
   const hash = hashPassword(passcode);
-  db.prepare(
-    `INSERT INTO admin_settings (key, value, updated_at)
-     VALUES ('admin_passcode_hash', ?, ?)`
-  ).run(hash, new Date().toISOString());
+  upsertAdminSetting('admin_passcode_hash', hash);
 
   res.status(201).json({
-    token: signAdminToken(),
+    token: signAdminToken('admin'),
     role: 'admin',
+    staffPermissions: {
+      allowSensitiveUserEdits: getStaffAllowSensitiveEdits(),
+    },
   });
 });
 
-// Admin login
+// Admin or Staff login (routes to 'admin' or 'staff' role based on passcode)
 adminRouter.post('/login', (req, res) => {
   const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode.trim() : '';
   if (!passcode) {
-    res.status(400).json({ error: 'Please enter the admin passcode.' });
+    res.status(400).json({ error: 'Please enter an admin or staff passcode.' });
     return;
   }
 
@@ -227,26 +261,112 @@ adminRouter.post('/login', (req, res) => {
     return;
   }
 
-  const ok = envPass
+  const isFullAdmin = envPass
     ? verifyFixedSecret(passcode, envPass)
     : verifyPassword(passcode, storedHash!);
 
-  if (!ok) {
-    res.status(401).json({ error: 'Invalid admin passcode.' });
+  if (isFullAdmin) {
+    res.json({
+      token: signAdminToken('admin'),
+      role: 'admin',
+      staffPermissions: {
+        allowSensitiveUserEdits: getStaffAllowSensitiveEdits(),
+      },
+    });
     return;
   }
 
+  const envStaffPass = getEnvStaffPasscode();
+  const storedStaffHash = getStoredStaffHash();
+  const isStaff = envStaffPass
+    ? verifyFixedSecret(passcode, envStaffPass)
+    : storedStaffHash
+      ? verifyPassword(passcode, storedStaffHash)
+      : false;
+
+  if (isStaff) {
+    res.json({
+      token: signAdminToken('staff'),
+      role: 'staff',
+      staffPermissions: {
+        allowSensitiveUserEdits: getStaffAllowSensitiveEdits(),
+      },
+    });
+    return;
+  }
+
+  res.status(401).json({ error: 'Invalid passcode.' });
+});
+
+// Full-Admin-only Staff Access configuration
+adminRouter.get('/staff-config', requireAdmin, (_req, res) => {
+  const envStaffPass = getEnvStaffPasscode();
+  const storedStaffHash = getStoredStaffHash();
   res.json({
-    token: signAdminToken(),
-    role: 'admin',
+    staffConfigured: Boolean(envStaffPass || storedStaffHash),
+    staffUsesEnvPasscode: Boolean(envStaffPass),
+    allowSensitiveUserEdits: getStaffAllowSensitiveEdits(),
   });
 });
 
-// All routes below require Admin Bearer token
-adminRouter.use(requireAdmin);
+adminRouter.put('/staff-config', requireAdmin, (req, res) => {
+  const envStaffPass = getEnvStaffPasscode();
+  const clearStaffPasscode = Boolean(req.body?.clearStaffPasscode);
+  const rawStaffPasscode =
+    typeof req.body?.staffPasscode === 'string' ? req.body.staffPasscode.trim() : '';
 
-// User Management: list & search all users
-adminRouter.get('/users', (req, res) => {
+  if (clearStaffPasscode) {
+    if (envStaffPass) {
+      res.status(400).json({
+        error: 'Staff passcode is set via STAFF_ADMIN_PASSCODE environment variable.',
+      });
+      return;
+    }
+    db.prepare("DELETE FROM admin_settings WHERE key = 'staff_passcode_hash'").run();
+  } else if (rawStaffPasscode) {
+    if (envStaffPass) {
+      res.status(400).json({
+        error: 'Staff passcode is managed via STAFF_ADMIN_PASSCODE environment variable.',
+      });
+      return;
+    }
+    if (rawStaffPasscode.length < 6 || rawStaffPasscode.length > 128) {
+      res.status(400).json({ error: 'Staff passcode must be 6–128 characters.' });
+      return;
+    }
+    const envAdmin = getEnvAdminPasscode();
+    const storedAdminHash = getStoredAdminHash();
+    const matchesAdmin = envAdmin
+      ? verifyFixedSecret(rawStaffPasscode, envAdmin)
+      : storedAdminHash
+        ? verifyPassword(rawStaffPasscode, storedAdminHash)
+        : false;
+    if (matchesAdmin) {
+      res.status(400).json({
+        error: 'Staff passcode must be different from your Full Admin passcode.',
+      });
+      return;
+    }
+    upsertAdminSetting('staff_passcode_hash', hashPassword(rawStaffPasscode));
+  }
+
+  if (typeof req.body?.allowSensitiveUserEdits === 'boolean') {
+    upsertAdminSetting(
+      'staff_allow_sensitive_user_edits',
+      req.body.allowSensitiveUserEdits ? 'true' : 'false'
+    );
+  }
+
+  const storedStaffHash = getStoredStaffHash();
+  res.json({
+    staffConfigured: Boolean(envStaffPass || storedStaffHash),
+    staffUsesEnvPasscode: Boolean(envStaffPass),
+    allowSensitiveUserEdits: getStaffAllowSensitiveEdits(),
+  });
+});
+
+// User Management: list & search all users (accessible to Full Admin & Staff)
+adminRouter.get('/users', requireAdminOrStaff, (req: AdminRequest, res) => {
   const q = cleanText(req.query.q, 80).toLowerCase();
   const rows = db
     .prepare(
@@ -304,11 +424,17 @@ adminRouter.get('/users', (req, res) => {
       wishlistCount: r.wishlist_count,
     }));
 
-  res.json({ users });
+  res.json({
+    users,
+    role: req.adminRole ?? 'admin',
+    staffPermissions: {
+      allowSensitiveUserEdits: getStaffAllowSensitiveEdits(),
+    },
+  });
 });
 
-// User Management: update any user detail
-adminRouter.patch('/users/:id', (req, res) => {
+// User Management: update user detail (accessible to Full Admin & Staff, respecting Staff permissions)
+adminRouter.patch('/users/:id', requireAdminOrStaff, (req: AdminRequest, res) => {
   const userId = cleanText(req.params.id, 64);
   const existing = db
     .prepare(
@@ -456,6 +582,19 @@ adminRouter.patch('/users/:id', (req, res) => {
     return;
   }
 
+  if (req.adminRole === 'staff' && !getStaffAllowSensitiveEdits()) {
+    const statusChanged = accountStatus !== existingStatus;
+    const balanceChanged = nextBalance !== existing.balance;
+    const passwordResetRequested = Boolean(newPassword);
+    if (statusChanged || balanceChanged || passwordResetRequested) {
+      res.status(403).json({
+        error:
+          'Staff access is limited to basic profile details. Balance, freeze status, and password resets require Full Admin access.',
+      });
+      return;
+    }
+  }
+
   const phoneOwner = db
     .prepare('SELECT id FROM users WHERE phone = ? AND id != ?')
     .get(phone, userId);
@@ -531,6 +670,9 @@ adminRouter.patch('/users/:id', (req, res) => {
     },
   });
 });
+
+// All product, image upload, address, and tracking photo routes below require Full Admin access
+adminRouter.use(requireAdmin);
 
 // Product Management: list all products
 adminRouter.get('/products', (_req, res) => {

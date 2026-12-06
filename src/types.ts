@@ -126,3 +126,11 @@ export interface TrackingPointPhoto {
   city: string;
   postalCode: string;
 }
+
+export type AdminRole = 'admin' | 'staff';
+
+export interface StaffAccessConfig {
+  staffConfigured: boolean;
+  staffUsesEnvPasscode: boolean;
+  allowSensitiveUserEdits: boolean;
+}

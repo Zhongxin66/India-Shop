@@ -2,10 +2,12 @@ import type { Product } from '../shared/catalog';
 import type {
   Address,
   AdminAddressRecord,
+  AdminRole,
   AdminUserRecord,
   AppNotification,
   CartItem,
   Order,
+  StaffAccessConfig,
   TrackingPointPhoto,
   User,
   WishlistEntry,
@@ -254,32 +256,62 @@ export const api = {
 
   // Admin endpoints
   adminStatus() {
-    return apiRequest<{ initialized: boolean; usesEnvPasscode: boolean }>(
-      '/api/admin/status'
-    );
+    return apiRequest<{
+      initialized: boolean;
+      usesEnvPasscode: boolean;
+      staffConfigured: boolean;
+      staffUsesEnvPasscode: boolean;
+    }>('/api/admin/status');
   },
 
   adminSetup(passcode: string) {
-    return apiRequest<{ token: string; role: 'admin' }>('/api/admin/setup', {
+    return apiRequest<{
+      token: string;
+      role: AdminRole;
+      staffPermissions: { allowSensitiveUserEdits: boolean };
+    }>('/api/admin/setup', {
       method: 'POST',
       body: JSON.stringify({ passcode }),
     });
   },
 
   adminLogin(passcode: string) {
-    return apiRequest<{ token: string; role: 'admin' }>('/api/admin/login', {
+    return apiRequest<{
+      token: string;
+      role: AdminRole;
+      staffPermissions: { allowSensitiveUserEdits: boolean };
+    }>('/api/admin/login', {
       method: 'POST',
       body: JSON.stringify({ passcode }),
     });
   },
 
-  adminGetUsers(q = '') {
-    const qs = q.trim() ? `?q=${encodeURIComponent(q.trim())}` : '';
-    return apiRequest<{ users: AdminUserRecord[] }>(
-      `/api/admin/users${qs}`,
-      {},
+  adminGetStaffConfig() {
+    return apiRequest<StaffAccessConfig>('/api/admin/staff-config', {}, true);
+  },
+
+  adminUpdateStaffConfig(payload: {
+    staffPasscode?: string;
+    clearStaffPasscode?: boolean;
+    allowSensitiveUserEdits?: boolean;
+  }) {
+    return apiRequest<StaffAccessConfig>(
+      '/api/admin/staff-config',
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
       true
     );
+  },
+
+  adminGetUsers(q = '') {
+    const qs = q.trim() ? `?q=${encodeURIComponent(q.trim())}` : '';
+    return apiRequest<{
+      users: AdminUserRecord[];
+      role?: AdminRole;
+      staffPermissions?: { allowSensitiveUserEdits: boolean };
+    }>(`/api/admin/users${qs}`, {}, true);
   },
 
   adminUpdateUser(
@@ -290,7 +322,7 @@ export const api = {
       phone: string;
       vipLevel: string;
       creditScore: number;
-      accountStatus: 'active' | 'frozen';
+      accountStatus?: 'active' | 'frozen';
       balanceAction?: 'add' | 'deduct';
       balanceAmount?: number;
       newPassword?: string;
