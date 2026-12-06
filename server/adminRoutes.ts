@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import express from 'express';
 import {
   hashPassword,
@@ -7,7 +9,7 @@ import {
   verifyFixedSecret,
   verifyPassword,
 } from './auth.ts';
-import { db } from './db.ts';
+import { db, uploadsDir } from './db.ts';
 import {
   CATEGORIES,
   type CategoryId,
@@ -50,12 +52,42 @@ function cleanText(value: unknown, maxLen: number): string {
 function isSafeImagePath(value: string): boolean {
   if (!value) return true;
   if (value.startsWith('/src/assets/images/') && !value.includes('..')) return true;
+  if (/^\/uploads\/[a-zA-Z0-9._-]+$/.test(value) && !value.includes('..')) return true;
   try {
     const url = new URL(value);
     return url.protocol === 'https:' || url.protocol === 'http:';
   } catch {
     return false;
   }
+}
+
+const IMAGE_MIME_EXT: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+};
+
+function matchesImageMagicBytes(buf: Buffer, ext: string): boolean {
+  if (buf.length < 12) return false;
+  if (ext === 'png') {
+    return buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  }
+  if (ext === 'jpg') {
+    return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (ext === 'gif') {
+    const sig = buf.subarray(0, 6).toString('ascii');
+    return sig === 'GIF87a' || sig === 'GIF89a';
+  }
+  if (ext === 'webp') {
+    return (
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+  return false;
 }
 
 export interface ProductDbRow {
@@ -258,7 +290,7 @@ adminRouter.get('/users', (req, res) => {
       id: r.id,
       name: r.name,
       email: r.email,
-      phone: r.phone,
+      phone: r.phone.startsWith('fb:') ? '' : r.phone,
       defaultPaymentMethod: r.default_payment_method,
       vipLevel: r.vip_level ?? 'VIP 1',
       creditScore: typeof r.credit_score === 'number' ? r.credit_score : 100,
@@ -311,14 +343,19 @@ adminRouter.patch('/users/:id', (req, res) => {
       : existing.email;
   let phone = existing.phone;
   if (req.body?.phone !== undefined) {
-    const normalized = normalizeIndianPhone(req.body.phone);
-    if (!normalized) {
-      res.status(400).json({
-        error: 'Please provide a valid 10-digit Indian mobile number (starting with 6-9).',
-      });
-      return;
+    const rawPhone = typeof req.body.phone === 'string' ? req.body.phone.trim() : '';
+    if (!rawPhone && existing.phone.startsWith('fb:')) {
+      phone = existing.phone;
+    } else {
+      const normalized = normalizeIndianPhone(rawPhone);
+      if (!normalized) {
+        res.status(400).json({
+          error: 'Please provide a valid 10-digit Indian mobile number (starting with 6-9).',
+        });
+        return;
+      }
+      phone = normalized;
     }
-    phone = normalized;
   }
   const vipLevel =
     req.body?.vipLevel !== undefined
@@ -499,6 +536,53 @@ adminRouter.patch('/users/:id', (req, res) => {
 adminRouter.get('/products', (_req, res) => {
   res.json({ products: listAllProductsFromDb() });
 });
+
+// Product Management: upload & store product image file on backend
+adminRouter.post(
+  '/products/upload-image',
+  express.json({ limit: '5mb' }),
+  (req, res) => {
+    const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl.trim() : '';
+    const match = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/i.exec(
+      dataUrl
+    );
+    if (!match) {
+      res.status(400).json({
+        error: 'Please upload a valid PNG, JPG, WebP, or GIF image file.',
+      });
+      return;
+    }
+
+    const mime = match[1].toLowerCase();
+    const ext = IMAGE_MIME_EXT[mime];
+    if (!ext) {
+      res.status(400).json({ error: 'Unsupported image file format.' });
+      return;
+    }
+
+    const buffer = Buffer.from(match[2], 'base64');
+    if (buffer.length === 0 || buffer.length > 3 * 1024 * 1024) {
+      res.status(400).json({ error: 'Image file must be under 3 MB.' });
+      return;
+    }
+
+    if (!matchesImageMagicBytes(buffer, ext)) {
+      res.status(400).json({ error: 'Uploaded file does not match a valid image header.' });
+      return;
+    }
+
+    const safeFilename = `prod-${crypto.randomUUID()}.${ext}`;
+    const resolvedUploadsDir = path.resolve(uploadsDir);
+    const targetPath = path.resolve(resolvedUploadsDir, safeFilename);
+    if (!targetPath.startsWith(resolvedUploadsDir + path.sep)) {
+      res.status(400).json({ error: 'Invalid upload path.' });
+      return;
+    }
+
+    fs.writeFileSync(targetPath, buffer);
+    res.status(201).json({ imageUrl: `/uploads/${safeFilename}` });
+  }
+);
 
 // Product Management: add new product
 adminRouter.post('/products', (req, res) => {

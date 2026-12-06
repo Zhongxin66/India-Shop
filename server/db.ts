@@ -9,6 +9,9 @@ const dataDir = process.env.DATA_DIR?.trim()
   : path.resolve(process.cwd(), 'data');
 fs.mkdirSync(dataDir, { recursive: true });
 
+export const uploadsDir = path.join(dataDir, 'uploads');
+fs.mkdirSync(uploadsDir, { recursive: true });
+
 const dbPath = path.join(dataDir, 'kalakart.db');
 export const db = new DatabaseSync(dbPath);
 
@@ -158,6 +161,9 @@ if (!existingColNames.has('balance')) {
 if (!existingColNames.has('account_status')) {
   db.exec(`ALTER TABLE users ADD COLUMN account_status TEXT NOT NULL DEFAULT 'active';`);
 }
+if (!existingColNames.has('firebase_uid')) {
+  db.exec(`ALTER TABLE users ADD COLUMN firebase_uid TEXT;`);
+}
 
 // Migrate legacy email-unique users table to phone-unique users table if needed
 const usersTableSqlRow = db
@@ -250,6 +256,9 @@ if (needsUsersPhoneMigration) {
 }
 
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone_unique ON users(phone);');
+db.exec(
+  'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_firebase_uid_unique ON users(firebase_uid) WHERE firebase_uid IS NOT NULL;'
+);
 
 const productColumns = db.prepare('PRAGMA table_info(products)').all() as Array<{ name: string }>;
 const existingProductColNames = new Set(productColumns.map((c) => c.name));

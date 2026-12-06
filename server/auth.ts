@@ -148,7 +148,7 @@ export function getUserById(userId: string): AuthUser | null {
     id: row.id,
     name: row.name,
     email: row.email,
-    phone: row.phone,
+    phone: row.phone.startsWith('fb:') ? '' : row.phone,
     defaultPaymentMethod: row.default_payment_method,
     vipLevel: row.vip_level ?? 'VIP 1',
     creditScore: typeof row.credit_score === 'number' ? row.credit_score : 100,

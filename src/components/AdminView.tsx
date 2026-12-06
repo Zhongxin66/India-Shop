@@ -12,6 +12,7 @@ import {
   Plus,
   Search,
   Shield,
+  Upload,
   Users,
   X,
 } from 'lucide-react';
@@ -210,6 +211,7 @@ export function AdminView({
     image: PRESET_PRODUCT_IMAGES[0].path,
   });
   const [savingProduct, setSavingProduct] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
 
   // Address Search & Tracking Photo state
   const [addressSearch, setAddressSearch] = useState('');
@@ -461,6 +463,50 @@ export function AdminView({
     });
     setNotice(null);
     setErrorBanner(null);
+  }
+
+  async function handleProductImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    if (!['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif'].includes(file.type)) {
+      setErrorBanner('Please select a PNG, JPG, WebP, or GIF image file.');
+      return;
+    }
+    if (file.size > 3 * 1024 * 1024) {
+      setErrorBanner('Image file must be under 3 MB.');
+      return;
+    }
+
+    setUploadingImage(true);
+    setErrorBanner(null);
+    setNotice(null);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') {
+            resolve(reader.result);
+          } else {
+            reject(new Error('Could not read selected file.'));
+          }
+        };
+        reader.onerror = () => reject(new Error('Failed to read image file.'));
+        reader.readAsDataURL(file);
+      });
+
+      const res = await api.adminUploadProductImage({
+        filename: file.name,
+        dataUrl,
+      });
+      setProductForm((prev) => ({ ...prev, image: res.imageUrl }));
+      setNotice('Image uploaded and ready to save.');
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Could not upload image.');
+    } finally {
+      setUploadingImage(false);
+    }
   }
 
   async function handleSaveProduct(e: React.FormEvent) {
@@ -1465,11 +1511,42 @@ export function AdminView({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-[#5A423B] mb-1">
-                  Product Image Preset or URL
+              <div className="space-y-2.5">
+                <label className="block text-xs font-semibold text-[#5A423B]">
+                  Product Image (Upload File, Preset, or URL)
                 </label>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-2">
+
+                <div className="flex items-center gap-3">
+                  <div className="w-16 h-16 rounded-xl overflow-hidden bg-[#F5ECE2] border border-[#E7DACB] shrink-0">
+                    <ProductMedia
+                      image={productForm.image || undefined}
+                      alt={productForm.title || 'Product preview'}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <div className="flex-1 space-y-1.5">
+                    <label
+                      className={`inline-flex items-center gap-2 min-h-[38px] px-3.5 rounded-xl border border-[#6B1A1E] text-xs font-semibold text-[#6B1A1E] hover:bg-[#6B1A1E]/5 cursor-pointer transition-colors ${
+                        uploadingImage ? 'opacity-60 pointer-events-none' : ''
+                      }`}
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{uploadingImage ? 'Uploading...' : 'Upload Image File'}</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif"
+                        disabled={uploadingImage}
+                        onChange={handleProductImageUpload}
+                        className="sr-only"
+                      />
+                    </label>
+                    <p className="text-[11px] text-[#76615A]">
+                      PNG, JPG, WebP, or GIF up to 3 MB stored on backend.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {PRESET_PRODUCT_IMAGES.map((preset) => (
                     <button
                       key={preset.path}
@@ -1493,7 +1570,7 @@ export function AdminView({
                   onChange={(e) =>
                     setProductForm((prev) => ({ ...prev, image: e.target.value }))
                   }
-                  placeholder="/src/assets/images/... or https://..."
+                  placeholder="/uploads/..., /src/assets/images/..., or https://..."
                   className="w-full min-h-[40px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-xs"
                 />
               </div>

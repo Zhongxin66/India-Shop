@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   Bell,
+  Check,
   ChevronRight,
   Heart,
   Leaf,
@@ -43,7 +44,7 @@ interface HomeViewProps {
   onToggleWishlist: (productId: string) => void;
   onOpenProduct: (product: Product) => void;
   onOpenCategories: () => void;
-  onAddToCart: (product: Product) => void;
+  onAddToCart: (product: Product) => Promise<boolean> | boolean | void;
   unreadNotifications: number;
   onOpenNotifications: () => void;
   onOpenAuth: () => void;
@@ -67,6 +68,7 @@ export function HomeView({
   onOpenAuth,
   onOpenProfile,
 }: HomeViewProps) {
+  const [justAddedId, setJustAddedId] = useState<string | null>(null);
   const isFiltering = Boolean(searchQuery.trim()) || selectedCategory !== 'All';
 
   const publicProducts = products.filter((p) => !p.wishlistOnly);
@@ -378,11 +380,29 @@ export function HomeView({
                         </div>
                         <button
                           type="button"
-                          onClick={() => onAddToCart(product)}
+                          onClick={async () => {
+                            const added = await onAddToCart(product);
+                            if (added === false) return;
+                            setJustAddedId(product.id);
+                            window.setTimeout(() => {
+                              setJustAddedId((curr) => (curr === product.id ? null : curr));
+                            }, 1400);
+                          }}
                           aria-label={`Add ${product.title} to cart`}
-                          className="min-h-[40px] px-3.5 rounded-lg bg-[#6B1A1E] hover:bg-[#541216] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                          className={`min-h-[40px] px-3.5 rounded-lg text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
+                            justAddedId === product.id
+                              ? 'bg-[#2D6A4F] hover:bg-[#23533D]'
+                              : 'bg-[#6B1A1E] hover:bg-[#541216]'
+                          }`}
                         >
-                          Add
+                          {justAddedId === product.id ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Added</span>
+                            </>
+                          ) : (
+                            <span>Add</span>
+                          )}
                         </button>
                       </div>
                     </div>
@@ -698,7 +718,7 @@ interface ProductDetailViewProps {
   isWishlisted: boolean;
   onBack: () => void;
   onToggleWishlist: (productId: string) => void;
-  onAddToCart: (product: Product, quantity: number) => void;
+  onAddToCart: (product: Product, quantity: number) => Promise<boolean> | boolean | void;
   onOpenProduct: (product: Product) => void;
 }
 
@@ -713,6 +733,12 @@ export function ProductDetailView({
 }: ProductDetailViewProps) {
   const [quantity, setQuantity] = useState(1);
   const [sharedNotice, setSharedNotice] = useState(false);
+  const [justAdded, setJustAdded] = useState(false);
+
+  useEffect(() => {
+    setQuantity(1);
+    setJustAdded(false);
+  }, [product.id]);
 
   const related = allProducts.filter(
     (p) => p.id !== product.id && (p.category === product.category || p.featured)
@@ -853,11 +879,29 @@ export function ProductDetailView({
 
             <button
               type="button"
-              onClick={() => onAddToCart(product, quantity)}
-              className="flex-1 min-w-[140px] min-h-[48px] px-6 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors shadow-xs"
+              onClick={async () => {
+                const added = await onAddToCart(product, quantity);
+                if (added === false) return;
+                setJustAdded(true);
+                window.setTimeout(() => setJustAdded(false), 1600);
+              }}
+              className={`flex-1 min-w-[140px] min-h-[48px] px-6 rounded-xl text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors shadow-xs ${
+                justAdded
+                  ? 'bg-[#2D6A4F] hover:bg-[#23533D]'
+                  : 'bg-[#6B1A1E] hover:bg-[#541216]'
+              }`}
             >
-              <ShoppingCart className="w-4 h-4" />
-              <span>Add to Cart</span>
+              {justAdded ? (
+                <>
+                  <Check className="w-4 h-4" />
+                  <span>Added to Cart</span>
+                </>
+              ) : (
+                <>
+                  <ShoppingCart className="w-4 h-4" />
+                  <span>Add to Cart</span>
+                </>
+              )}
             </button>
           </div>
 

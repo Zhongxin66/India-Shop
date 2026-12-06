@@ -11,11 +11,30 @@ import type {
   WishlistEntry,
 } from '../types';
 
-let inMemoryToken: string | null = null;
+const AUTH_TOKEN_STORAGE_KEY = 'kalakart_auth_token';
+
+function readStoredAuthToken(): string | null {
+  try {
+    return window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+let inMemoryToken: string | null = typeof window !== 'undefined' ? readStoredAuthToken() : null;
 let inMemoryAdminToken: string | null = null;
 
 export function setAuthToken(token: string | null): void {
   inMemoryToken = token;
+  try {
+    if (token) {
+      window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+    } else {
+      window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage quota / privacy mode errors
+  }
 }
 
 export function getAuthToken(): string | null {
@@ -85,6 +104,18 @@ export const api = {
 
   login(payload: { phone: string; password: string }) {
     return apiRequest<{ token: string; user: User }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  loginWithFirebase(payload: {
+    idToken: string;
+    mode: 'login' | 'register';
+    invitationCode?: string;
+    phone?: string;
+  }) {
+    return apiRequest<{ token: string; user: User }>('/api/auth/firebase', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
@@ -328,6 +359,17 @@ export const api = {
       `/api/admin/products/${encodeURIComponent(id)}`,
       {
         method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+      true
+    );
+  },
+
+  adminUploadProductImage(payload: { filename: string; dataUrl: string }) {
+    return apiRequest<{ imageUrl: string }>(
+      '/api/admin/products/upload-image',
+      {
+        method: 'POST',
         body: JSON.stringify(payload),
       },
       true

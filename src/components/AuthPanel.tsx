@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { Eye, EyeOff, KeyRound, Lock, Phone } from 'lucide-react';
 import { api, setAuthToken } from '../lib/api';
+import { syncUserProfileToFirestore } from '../lib/firestoreSync';
 import { extractIndianMobileDigits, normalizeIndianPhone } from '../shared/phone';
 import type { User } from '../types';
 import { KalaKartLotusLogo } from './ArtisanalArtwork';
+import { useFirebase } from './FirebaseProvider';
 
 const DEFAULT_INVITATION_CODE = '91168IN';
 
@@ -28,10 +30,62 @@ export function AuthPanel({
   const [invitationCode, setInvitationCode] = useState(DEFAULT_INVITATION_CODE);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [firebaseLoading, setFirebaseLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { signInWithGoogle } = useFirebase();
 
   function handlePhoneChange(rawValue: string) {
     setPhoneDigits(extractIndianMobileDigits(rawValue));
+  }
+
+  async function handleFirebaseAuth() {
+    setError(null);
+    const trimmedInvitationCode = invitationCode.trim();
+    if (mode === 'register' && trimmedInvitationCode !== DEFAULT_INVITATION_CODE) {
+      setError('Invalid invitation code. Please enter a valid invitation code to register.');
+      return;
+    }
+
+    let optionalPhone: string | undefined;
+    if (phoneDigits.trim()) {
+      const normalized = normalizeIndianPhone(phoneDigits);
+      if (!normalized) {
+        setError(
+          'Please enter a valid 10-digit Indian mobile number (starting with 6, 7, 8, or 9) or leave it blank for Google sign-in.'
+        );
+        return;
+      }
+      optionalPhone = normalized;
+    }
+
+    setFirebaseLoading(true);
+    try {
+      const fbUser = await signInWithGoogle();
+      if (!fbUser) {
+        setError('Google sign-in was cancelled.');
+        return;
+      }
+      const idToken = await fbUser.getIdToken();
+      const response = await api.loginWithFirebase({
+        idToken,
+        mode,
+        invitationCode: mode === 'register' ? trimmedInvitationCode : undefined,
+        phone: optionalPhone,
+      });
+
+      await syncUserProfileToFirestore(fbUser.uid, response.user, {
+        loginMethod: 'google',
+        invitationCode: mode === 'register' ? trimmedInvitationCode : undefined,
+        email: fbUser.email ?? response.user.email,
+      });
+
+      setAuthToken(response.token);
+      await onSuccess(response.user, response.token);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Firebase authentication failed.');
+    } finally {
+      setFirebaseLoading(false);
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -78,7 +132,10 @@ export function AuthPanel({
   }
 
   return (
-    <div className="bg-white rounded-2xl border border-[#E7DACB] p-5 sm:p-8 shadow-sm max-w-md w-full mx-auto">
+    <div
+      data-auth-panel="true"
+      className="bg-white rounded-2xl border border-[#E7DACB] p-5 sm:p-8 shadow-sm max-w-md w-full mx-auto"
+    >
       <div className="flex flex-col items-center text-center mb-5 sm:mb-6">
         <div className="w-12 h-12 rounded-2xl bg-[#6B1A1E] flex items-center justify-center mb-3">
           <KalaKartLotusLogo className="w-8 h-8" />
@@ -230,7 +287,7 @@ export function AuthPanel({
 
         <button
           type="submit"
-          disabled={loading}
+          disabled={loading || firebaseLoading}
           className="w-full min-h-[48px] rounded-xl bg-[#6B1A1E] hover:bg-[#541216] disabled:opacity-60 text-white font-semibold text-sm transition-colors flex items-center justify-center"
         >
           {loading
@@ -240,6 +297,29 @@ export function AuthPanel({
             : mode === 'login'
               ? 'Sign In'
               : 'Create Account'}
+        </button>
+
+        <div className="relative py-1 flex items-center">
+          <div className="flex-1 border-t border-[#E7DACB]" />
+          <span className="px-3 text-[11px] uppercase tracking-wider text-[#8C746C] font-medium">
+            or
+          </span>
+          <div className="flex-1 border-t border-[#E7DACB]" />
+        </div>
+
+        <button
+          type="button"
+          disabled={loading || firebaseLoading}
+          onClick={handleFirebaseAuth}
+          className="w-full min-h-[46px] rounded-xl border border-[#DFD0C0] bg-[#FAF4EC] hover:bg-[#F3E9DC] disabled:opacity-60 text-[#1F1614] font-semibold text-sm transition-colors flex items-center justify-center gap-2"
+        >
+          <span>
+            {firebaseLoading
+              ? 'Connecting Firebase...'
+              : mode === 'login'
+                ? 'Continue with Google (Firebase)'
+                : 'Register with Google (Firebase)'}
+          </span>
         </button>
 
         {onCancel && (

@@ -304,9 +304,11 @@ export function WishlistView({
 
 interface CartViewProps {
   items: HydratedCartItem[];
+  orderError?: string | null;
+  confirmingOrder?: boolean;
   onUpdateQuantity: (productId: string, quantity: number) => void;
   onClearCart: () => void;
-  onConfirmOrder: () => void;
+  onConfirmOrder: () => Promise<void> | void;
   onProceedToCheckout: () => void;
   onContinueShopping: () => void;
   onOpenProduct: (product: Product) => void;
@@ -314,6 +316,8 @@ interface CartViewProps {
 
 export function CartView({
   items,
+  orderError,
+  confirmingOrder = false,
   onUpdateQuantity,
   onClearCart,
   onConfirmOrder,
@@ -475,14 +479,24 @@ export function CartView({
               </span>
             </div>
 
+            {orderError && (
+              <div
+                role="alert"
+                className="rounded-xl bg-[#FDF2F2] border border-[#F2C6C6] px-4 py-3 text-sm font-semibold text-[#8A1C1C]"
+              >
+                {orderError}
+              </div>
+            )}
+
             <div className="space-y-2.5">
               <button
                 type="button"
+                disabled={confirmingOrder}
                 onClick={onConfirmOrder}
-                className="w-full min-h-[50px] px-6 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors shadow-xs"
+                className="w-full min-h-[50px] px-6 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors shadow-xs"
               >
                 <CheckCircle2 className="w-4 h-4" />
-                <span>Confirm Order</span>
+                <span>{confirmingOrder ? 'Checking Balance...' : 'Confirm Order'}</span>
               </button>
 
               <button
@@ -692,6 +706,8 @@ interface CheckoutViewProps {
   addresses: Address[];
   onBack: () => void;
   onAddAddress: (payload: Omit<Address, 'id'>) => Promise<Address>;
+  onEnsureFreshBalance?: () => Promise<number>;
+  onOrderErrorToast?: (message: string) => void;
   onPlaceOrder: (payload: {
     shippingName: string;
     shippingAddress: string;
@@ -712,6 +728,8 @@ export function CheckoutView({
   addresses,
   onBack,
   onAddAddress,
+  onEnsureFreshBalance,
+  onOrderErrorToast,
   onPlaceOrder,
 }: CheckoutViewProps) {
   const defaultAddr = addresses.find((a) => a.isDefault) ?? addresses[0] ?? null;
@@ -773,21 +791,32 @@ export function CheckoutView({
 
   async function handleConfirmOrder() {
     setError(null);
-    if (!activeAddress) {
-      setError('Please add a delivery address before placing your order.');
-      setEditingAddress(true);
-      return;
-    }
-
     setSubmitting(true);
     try {
+      const latestBalance = onEnsureFreshBalance
+        ? await onEnsureFreshBalance()
+        : user.balance;
+      if (latestBalance < subtotal) {
+        setError('Not enough balance');
+        onOrderErrorToast?.('Not enough balance');
+        return;
+      }
+
+      if (!activeAddress) {
+        setError('Please add a delivery address before placing your order.');
+        setEditingAddress(true);
+        return;
+      }
+
       await onPlaceOrder({
         shippingName: activeAddress.recipientName,
         shippingAddress: `${activeAddress.street}, ${activeAddress.city} - ${activeAddress.postalCode}`,
         paymentMethod,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not place order.');
+      const message = err instanceof Error ? err.message : 'Could not place order.';
+      setError(message);
+      onOrderErrorToast?.(message);
     } finally {
       setSubmitting(false);
     }

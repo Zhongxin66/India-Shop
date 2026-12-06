@@ -16,7 +16,11 @@ import {
   listAllProductsFromDb,
 } from './server/adminRoutes.ts';
 import type { AuthedRequest } from './server/auth.ts';
-import { db } from './server/db.ts';
+import { db, uploadsDir } from './server/db.ts';
+import {
+  fetchUserCloudProfileWithIdToken,
+  verifyFirebaseIdToken,
+} from './server/firebaseAdmin.ts';
 import { CATEGORIES, calculateShipping } from './src/shared/catalog.ts';
 import { normalizeIndianPhone } from './src/shared/phone.ts';
 
@@ -52,7 +56,17 @@ const REQUIRED_INVITATION_CODE = '91168IN';
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
+app.use('/api/admin/products/upload-image', express.json({ limit: '5mb' }));
 app.use(express.json({ limit: '256kb' }));
+app.use(
+  '/uploads',
+  express.static(uploadsDir, {
+    maxAge: '7d',
+    setHeaders: (res) => {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+    },
+  })
+);
 
 function cleanText(value: unknown, maxLen: number): string {
   if (typeof value !== 'string') return '';
@@ -243,7 +257,196 @@ app.post('/api/auth/login', (req, res) => {
       id: row.id,
       name: row.name,
       email: row.email ?? '',
-      phone: row.phone,
+      phone: row.phone.startsWith('fb:') ? '' : row.phone,
+      defaultPaymentMethod: row.default_payment_method,
+      vipLevel: row.vip_level ?? 'VIP 1',
+      creditScore: typeof row.credit_score === 'number' ? row.credit_score : 100,
+      balance: typeof row.balance === 'number' ? row.balance : 0,
+      accountStatus,
+      createdAt: row.created_at,
+    },
+  });
+});
+
+// Firebase Auth Sign In / Register (verifies Firebase ID token and links/creates account)
+app.post('/api/auth/firebase', async (req, res) => {
+  const idToken = typeof req.body?.idToken === 'string' ? req.body.idToken.trim() : '';
+  const mode = req.body?.mode === 'register' ? 'register' : 'login';
+  const invitationCode = cleanText(req.body?.invitationCode, 32);
+  const rawPhone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+
+  if (!idToken) {
+    res.status(400).json({ error: 'Firebase authentication token is required.' });
+    return;
+  }
+
+  let decoded;
+  try {
+    decoded = await verifyFirebaseIdToken(idToken);
+  } catch {
+    res.status(401).json({ error: 'Invalid or expired Firebase authentication token.' });
+    return;
+  }
+
+  if (!decoded.uid || !decoded.email_verified) {
+    res.status(403).json({
+      error: 'A verified email Google account is required to continue with Firebase.',
+    });
+    return;
+  }
+
+  const firebaseUid = decoded.uid;
+  const email = cleanText(decoded.email ?? '', 120).toLowerCase();
+  const displayName = cleanText(decoded.name ?? '', 80) || 'KalaKart Member';
+
+  let row = db
+    .prepare(
+      `SELECT id, name, email, phone, default_payment_method, vip_level, credit_score, balance, account_status, created_at
+       FROM users WHERE firebase_uid = ?`
+    )
+    .get(firebaseUid) as
+    | {
+        id: string;
+        name: string;
+        email: string;
+        phone: string;
+        default_payment_method: string;
+        vip_level: string;
+        credit_score: number;
+        balance: number;
+        account_status: string;
+        created_at: string;
+      }
+    | undefined;
+
+  if (!row) {
+    const cloudProfile = await fetchUserCloudProfileWithIdToken(idToken, firebaseUid);
+
+    if (!cloudProfile) {
+      if (mode !== 'register') {
+        res.status(404).json({
+          error:
+            'No account found for this Google account. Please switch to Register and enter your invitation code.',
+        });
+        return;
+      }
+
+      if (invitationCode !== REQUIRED_INVITATION_CODE) {
+        res.status(400).json({
+          error: 'Invalid invitation code. Please enter a valid invitation code to register.',
+        });
+        return;
+      }
+    }
+
+    let phoneToStore = `fb:${firebaseUid}`;
+    const candidatePhone = rawPhone || cloudProfile?.phone || '';
+    if (candidatePhone) {
+      const normalizedPhone = normalizeIndianPhone(candidatePhone);
+      if (rawPhone && !normalizedPhone) {
+        res.status(400).json({
+          error: 'Please enter a valid 10-digit Indian mobile number (starting with 6, 7, 8, or 9).',
+        });
+        return;
+      }
+      if (normalizedPhone) {
+        const existingPhone = db
+          .prepare('SELECT id FROM users WHERE phone = ?')
+          .get(normalizedPhone) as { id: string } | undefined;
+        if (existingPhone) {
+          if (rawPhone) {
+            res.status(409).json({
+              error: 'This phone number is already registered. Please sign in with your phone and password.',
+            });
+            return;
+          }
+        } else {
+          phoneToStore = normalizedPhone;
+        }
+      }
+    }
+
+    const candidateUserId =
+      cloudProfile?.linkedAccountId &&
+      /^[a-zA-Z0-9_-]{8,64}$/.test(cloudProfile.linkedAccountId) &&
+      !db.prepare('SELECT id FROM users WHERE id = ?').get(cloudProfile.linkedAccountId)
+        ? cloudProfile.linkedAccountId
+        : crypto.randomUUID();
+    const resolvedName =
+      cleanText(cloudProfile?.displayName ?? '', 80) || displayName;
+    const resolvedPaymentMethod =
+      cloudProfile?.defaultPaymentMethod &&
+      ALLOWED_PAYMENT_METHODS.has(cloudProfile.defaultPaymentMethod)
+        ? cloudProfile.defaultPaymentMethod
+        : 'UPI (Google Pay)';
+    const now = new Date().toISOString();
+    const resolvedCreatedAt =
+      cloudProfile?.createdAt && !Number.isNaN(Date.parse(cloudProfile.createdAt))
+        ? cloudProfile.createdAt
+        : now;
+    const unusableSecretHash = hashPassword(crypto.randomBytes(24).toString('hex'));
+
+    db.prepare(
+      `INSERT INTO users (
+        id, name, email, phone, password_hash, default_payment_method, firebase_uid, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      candidateUserId,
+      resolvedName,
+      email || cleanText(cloudProfile?.email ?? '', 120).toLowerCase(),
+      phoneToStore,
+      unusableSecretHash,
+      resolvedPaymentMethod,
+      firebaseUid,
+      resolvedCreatedAt
+    );
+
+    db.prepare(
+      `INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
+       VALUES (?, ?, ?, ?, 0, ?)`
+    ).run(
+      crypto.randomUUID(),
+      candidateUserId,
+      cloudProfile ? 'Account Restored from Cloud' : 'Welcome to KalaKart',
+      cloudProfile
+        ? 'Your Firebase-backed profile has been restored automatically.'
+        : 'Your Firebase-connected account is ready. Explore handcrafted treasures from Indian artisan guilds.',
+      now
+    );
+
+    const token = signAuthToken(candidateUserId, phoneToStore);
+    res.status(cloudProfile ? 200 : 201).json({
+      token,
+      user: {
+        id: candidateUserId,
+        name: resolvedName,
+        email: email || cleanText(cloudProfile?.email ?? '', 120).toLowerCase(),
+        phone: phoneToStore.startsWith('fb:') ? '' : phoneToStore,
+        defaultPaymentMethod: resolvedPaymentMethod,
+        vipLevel: 'VIP 1',
+        creditScore: 100,
+        balance: 0,
+        accountStatus: 'active',
+        createdAt: resolvedCreatedAt,
+      },
+    });
+    return;
+  }
+
+  if (email && row.email !== email) {
+    db.prepare('UPDATE users SET email = ? WHERE id = ?').run(email, row.id);
+    row.email = email;
+  }
+
+  const accountStatus = row.account_status === 'frozen' ? 'frozen' : 'active';
+  const token = signAuthToken(row.id, row.phone);
+  res.json({
+    token,
+    user: {
+      id: row.id,
+      name: row.name,
+      email: row.email ?? '',
+      phone: row.phone.startsWith('fb:') ? '' : row.phone,
       defaultPaymentMethod: row.default_payment_method,
       vipLevel: row.vip_level ?? 'VIP 1',
       creditScore: typeof row.credit_score === 'number' ? row.credit_score : 100,
@@ -330,8 +533,21 @@ app.post('/api/auth/claim-commission', requireAuth, (req: AuthedRequest, res) =>
     return;
   }
 
+  const userRow = db
+    .prepare('SELECT balance FROM users WHERE id = ?')
+    .get(userId) as { balance: number } | undefined;
+  const currentBalance =
+    typeof userRow?.balance === 'number' && Number.isFinite(userRow.balance)
+      ? userRow.balance
+      : 0;
+
+  if (currentBalance < subtotal) {
+    res.status(400).json({ error: 'Not enough balance' });
+    return;
+  }
+
   const commissionEarned = Math.round(subtotal * 0.3 * 100) / 100;
-  const nextBalance = Math.round((req.authUser!.balance + commissionEarned) * 100) / 100;
+  const nextBalance = Math.round((currentBalance + commissionEarned) * 100) / 100;
 
   db.prepare('UPDATE users SET balance = ? WHERE id = ?').run(nextBalance, userId);
   db.prepare('DELETE FROM cart_items WHERE user_id = ?').run(userId);
@@ -741,6 +957,19 @@ app.post('/api/orders', requireAuth, (req: AuthedRequest, res) => {
 
   if (verifiedItems.length === 0) {
     res.status(400).json({ error: 'No valid products found in cart.' });
+    return;
+  }
+
+  const userRow = db
+    .prepare('SELECT balance FROM users WHERE id = ?')
+    .get(userId) as { balance: number } | undefined;
+  const currentBalance =
+    typeof userRow?.balance === 'number' && Number.isFinite(userRow.balance)
+      ? userRow.balance
+      : 0;
+
+  if (currentBalance < subtotal) {
+    res.status(400).json({ error: 'Not enough balance' });
     return;
   }
 

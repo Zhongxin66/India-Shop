@@ -9,9 +9,11 @@ import {
   User as UserIcon,
   X,
 } from 'lucide-react';
-import { api, setAuthToken } from './lib/api';
+import { api, getAuthToken, setAuthToken } from './lib/api';
+import { auth } from './firebase';
 import {
   deleteAddressFromFirestore,
+  loadUserCloudSnapshot,
   subscribeUserCloudActivity,
   syncAccountSnapshotToFirestore,
   syncAddressToFirestore,
@@ -70,14 +72,20 @@ export default function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [pendingCheckoutAfterAuth, setPendingCheckoutAfterAuth] = useState(false);
   const [showConfirmCountdown, setShowConfirmCountdown] = useState(false);
+  const [cartOrderError, setCartOrderError] = useState<string | null>(null);
+  const [confirmingOrder, setConfirmingOrder] = useState(false);
   const [frozenModalOpen, setFrozenModalOpen] = useState(false);
   const [frozenAttentionTick, setFrozenAttentionTick] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
-  const { firebaseUser, authReady } = useFirebase();
+  const { firebaseUser, authReady, signOutFirebase } = useFirebase();
 
   const isAccountFrozen = user?.accountStatus === 'frozen';
   const activeFirebaseUid =
     authReady && firebaseUser && firebaseUser.emailVerified ? firebaseUser.uid : null;
+  const [sessionResolved, setSessionResolved] = useState(false);
+  const sessionRestoreAttemptedRef = useRef(false);
+  const kk106ClickPendingRef = useRef(false);
+  const redirectedToLoginRef = useRef(false);
 
   async function syncCurrentUserStatus() {
     if (!user) return;
@@ -185,6 +193,33 @@ export default function App() {
     };
   }, [isAccountFrozen]);
 
+  useEffect(() => {
+    if (user) return;
+    if (!sessionResolved && getAuthToken()) return;
+
+    function redirectGuestToLogin(e: Event) {
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest('[data-auth-panel="true"]')) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      redirectedToLoginRef.current = true;
+      setAuthModalOpen(false);
+      setShowNotifications(false);
+      setProfileSubView('menu');
+      setView('profile');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    document.addEventListener('click', redirectGuestToLogin, true);
+    document.addEventListener('submit', redirectGuestToLogin, true);
+    return () => {
+      document.removeEventListener('click', redirectGuestToLogin, true);
+      document.removeEventListener('submit', redirectGuestToLogin, true);
+    };
+  }, [user, sessionResolved]);
+
   function showToast(message: string) {
     setToast(message);
   }
@@ -227,6 +262,10 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [toast]);
 
+  useEffect(() => {
+    setCartOrderError(null);
+  }, [cartItems, view]);
+
   const hydratedCart: HydratedCartItem[] = cartItems
     .map((ci) => {
       const product = products.find((p) => p.id === ci.productId);
@@ -237,13 +276,15 @@ export default function App() {
   const cartCount = cartItems.reduce((sum, item) => sum + item.quantity, 0);
   const unreadCount = notifications.filter((n) => !n.isRead).length;
 
-  async function hydrateAccountData(guestCart: CartItem[], guestWishlist: string[]) {
-    const syncedCart =
+  async function hydrateAccountData(
+    guestCart: CartItem[],
+    guestWishlist: string[],
+    firebaseUidOverride?: string | null
+  ) {
+    let syncedCart =
       guestCart.length > 0
         ? (await api.syncCart(guestCart)).items
         : (await api.getCart()).items;
-
-    setCartItems(syncedCart);
 
     for (const pid of guestWishlist) {
       await api.toggleWishlist(pid).catch(() => {});
@@ -256,11 +297,128 @@ export default function App() {
       api.getNotifications(),
     ]);
 
-    setWishlistEntries(wishRes.items);
-    setAddresses(addrRes.addresses);
-    setOrders(ordRes.orders);
+    let finalWishlist = wishRes.items;
+    let finalAddresses = addrRes.addresses;
+    let finalOrders = ordRes.orders;
+
+    const cloudUid =
+      firebaseUidOverride ??
+      activeFirebaseUid ??
+      (auth.currentUser?.emailVerified ? auth.currentUser.uid : null);
+
+    if (
+      cloudUid &&
+      (finalAddresses.length === 0 ||
+        finalWishlist.length === 0 ||
+        syncedCart.length === 0 ||
+        finalOrders.length === 0)
+    ) {
+      const cloud = await loadUserCloudSnapshot(cloudUid).catch(() => null);
+      if (cloud) {
+        if (finalAddresses.length === 0 && cloud.addresses.length > 0) {
+          const restoredAddresses: Address[] = [];
+          for (const addr of cloud.addresses) {
+            try {
+              const created = await api.createAddress({
+                label: addr.label,
+                recipientName: addr.recipientName,
+                street: addr.street,
+                city: addr.city,
+                postalCode: addr.postalCode,
+                phone: addr.phone,
+                isDefault: addr.isDefault,
+              });
+              restoredAddresses.push(created.address);
+            } catch {
+              // skip invalid/unreachable restore entries
+            }
+          }
+          if (restoredAddresses.length > 0) {
+            finalAddresses = restoredAddresses;
+          }
+        }
+
+        if (finalWishlist.length === 0 && cloud.wishlist.length > 0) {
+          for (const entry of cloud.wishlist) {
+            try {
+              const added = await api.addToWishlist(entry.productId);
+              finalWishlist = added.items;
+            } catch {
+              // skip missing product
+            }
+          }
+        }
+
+        if (syncedCart.length === 0 && cloud.cart.length > 0) {
+          for (const item of cloud.cart) {
+            try {
+              const updated = await api.setCartItem(item.productId, item.quantity);
+              syncedCart = updated.items;
+            } catch {
+              // skip missing product
+            }
+          }
+        }
+
+        if (finalOrders.length === 0 && cloud.orders.length > 0) {
+          finalOrders = cloud.orders;
+        }
+      }
+    }
+
+    setCartItems(syncedCart);
+    setWishlistEntries(finalWishlist);
+    setAddresses(finalAddresses);
+    setOrders(finalOrders);
     setNotifications(notifRes.notifications);
   }
+
+  useEffect(() => {
+    if (!authReady || user || sessionRestoreAttemptedRef.current) {
+      return;
+    }
+    sessionRestoreAttemptedRef.current = true;
+
+    async function restoreSession() {
+      try {
+        const existingToken = getAuthToken();
+        if (existingToken) {
+          try {
+            const me = await api.getProfile();
+            setUser(me.user);
+            if (me.user.accountStatus !== 'frozen') {
+              await hydrateAccountData(
+                [],
+                [],
+                firebaseUser?.emailVerified ? firebaseUser.uid : null
+              );
+            }
+            return;
+          } catch {
+            setAuthToken(null);
+          }
+        }
+
+        if (firebaseUser && firebaseUser.emailVerified) {
+          try {
+            const idToken = await firebaseUser.getIdToken();
+            const res = await api.loginWithFirebase({ idToken, mode: 'login' });
+            setAuthToken(res.token);
+            setUser(res.user);
+            if (res.user.accountStatus !== 'frozen') {
+              await hydrateAccountData([], [], firebaseUser.uid);
+            }
+          } catch {
+            setAuthToken(null);
+          }
+        }
+      } finally {
+        setSessionResolved(true);
+      }
+    }
+
+    void restoreSession();
+  }, [authReady, firebaseUser?.uid]);
 
   useEffect(() => {
     if (!activeFirebaseUid || !user || user.accountStatus === 'frozen') {
@@ -295,12 +453,20 @@ export default function App() {
     const guestCart = [...cartItems];
     const guestWishlist = [...wishlistIds];
 
-    await hydrateAccountData(guestCart, guestWishlist);
+    await hydrateAccountData(
+      guestCart,
+      guestWishlist,
+      auth.currentUser?.emailVerified ? auth.currentUser.uid : activeFirebaseUid
+    );
     showToast(`Welcome back, ${loggedInUser.name}!`);
 
     if (pendingCheckoutAfterAuth) {
       setPendingCheckoutAfterAuth(false);
+      redirectedToLoginRef.current = false;
       setView('checkout');
+    } else if (redirectedToLoginRef.current) {
+      redirectedToLoginRef.current = false;
+      setView('home');
     }
   }
 
@@ -314,10 +480,12 @@ export default function App() {
     setCartItems([]);
     setWishlistEntries([]);
     setProfileSubView('menu');
+    void signOutFirebase().catch(() => {});
     showToast('Signed out.');
   }
 
   function navigateTo(nextView: ViewKey) {
+    kk106ClickPendingRef.current = false;
     if (nextView !== view) {
       setPreviousView(view);
       setView(nextView);
@@ -326,8 +494,24 @@ export default function App() {
   }
 
   function handleOpenProduct(product: Product) {
+    kk106ClickPendingRef.current = false;
     setSelectedProduct(product);
     navigateTo('product');
+  }
+
+  async function recoverFirebaseSessionIfAvailable(): Promise<boolean> {
+    if (!firebaseUser || !firebaseUser.emailVerified) {
+      return false;
+    }
+    try {
+      const idToken = await firebaseUser.getIdToken();
+      const res = await api.loginWithFirebase({ idToken, mode: 'login' });
+      setAuthToken(res.token);
+      setUser(res.user);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async function handleToggleWishlist(productId: string) {
@@ -342,12 +526,36 @@ export default function App() {
       return;
     }
 
-    const res = await api.toggleWishlist(productId);
-    setWishlistEntries(res.items);
-    if (activeFirebaseUid) {
-      await syncWishlistItemToFirestore(activeFirebaseUid, productId, res.wishlisted);
+    try {
+      const res = await api.toggleWishlist(productId);
+      setWishlistEntries(res.items);
+      showToast(res.wishlisted ? 'Saved to wishlist history' : 'Removed from wishlist history');
+      if (activeFirebaseUid) {
+        void syncWishlistItemToFirestore(activeFirebaseUid, productId, res.wishlisted).catch(
+          () => {}
+        );
+      }
+    } catch (err) {
+      const status = (err as Error & { status?: number })?.status;
+      if (status === 401 && (await recoverFirebaseSessionIfAvailable())) {
+        const retried = await api.toggleWishlist(productId).catch(() => null);
+        if (retried) {
+          setWishlistEntries(retried.items);
+          showToast(
+            retried.wishlisted ? 'Saved to wishlist history' : 'Removed from wishlist history'
+          );
+          if (activeFirebaseUid) {
+            void syncWishlistItemToFirestore(
+              activeFirebaseUid,
+              productId,
+              retried.wishlisted
+            ).catch(() => {});
+          }
+          return;
+        }
+      }
+      showToast(err instanceof Error ? err.message : 'Unable to update wishlist.');
     }
-    showToast(res.wishlisted ? 'Saved to wishlist history' : 'Removed from wishlist history');
   }
 
   async function handleAddToWishlist(productId: string) {
@@ -361,43 +569,111 @@ export default function App() {
       return;
     }
 
-    const res = await api.addToWishlist(productId);
-    setWishlistEntries(res.items);
-    if (activeFirebaseUid) {
-      await syncWishlistItemToFirestore(activeFirebaseUid, productId, true);
+    try {
+      const res = await api.addToWishlist(productId);
+      setWishlistEntries(res.items);
+      showToast('Added to wishlist history');
+      if (activeFirebaseUid) {
+        void syncWishlistItemToFirestore(activeFirebaseUid, productId, true).catch(() => {});
+      }
+    } catch (err) {
+      const status = (err as Error & { status?: number })?.status;
+      if (status === 401 && (await recoverFirebaseSessionIfAvailable())) {
+        const retried = await api.addToWishlist(productId).catch(() => null);
+        if (retried) {
+          setWishlistEntries(retried.items);
+          showToast('Added to wishlist history');
+          if (activeFirebaseUid) {
+            void syncWishlistItemToFirestore(activeFirebaseUid, productId, true).catch(() => {});
+          }
+          return;
+        }
+      }
+      showToast(err instanceof Error ? err.message : 'Unable to save to wishlist.');
     }
-    showToast('Added to wishlist history');
   }
 
-  async function handleAddToCart(product: Product, quantity = 1, redirectToCart = false) {
-    const existingQty = cartItems.find((i) => i.productId === product.id)?.quantity ?? 0;
-    const nextQty = Math.min(50, existingQty + quantity);
+  async function handleAddToCart(
+    product: Product,
+    quantity = 1,
+    redirectToCart = false
+  ): Promise<boolean> {
+    const isKK106 = product.code.trim().toUpperCase() === 'KK-106';
+    if (isKK106) {
+      if (!kk106ClickPendingRef.current) {
+        kk106ClickPendingRef.current = true;
+        return false;
+      }
+      kk106ClickPendingRef.current = false;
+    } else {
+      kk106ClickPendingRef.current = false;
+    }
 
-    if (!user) {
+    const safeQuantity = Math.max(1, Math.min(50, Math.round(quantity) || 1));
+    const existingQty = cartItems.find((i) => i.productId === product.id)?.quantity ?? 0;
+    const nextQty = Math.min(50, existingQty + safeQuantity);
+
+    const applyGuestCartAdd = () => {
       setCartItems((prev) => {
+        const current = prev.find((i) => i.productId === product.id)?.quantity ?? 0;
+        const updatedQty = Math.min(50, current + safeQuantity);
         const exists = prev.some((i) => i.productId === product.id);
         if (exists) {
           return prev.map((i) =>
-            i.productId === product.id ? { ...i, quantity: nextQty } : i
+            i.productId === product.id ? { ...i, quantity: updatedQty } : i
           );
         }
-        return [...prev, { productId: product.id, quantity: nextQty }];
+        return [...prev, { productId: product.id, quantity: updatedQty }];
       });
       showToast(`Added ${product.title} to cart`);
       if (redirectToCart) {
         navigateTo('cart');
       }
-      return;
+    };
+
+    if (!user) {
+      applyGuestCartAdd();
+      return true;
     }
 
-    const res = await api.setCartItem(product.id, nextQty);
-    setCartItems(res.items);
-    if (activeFirebaseUid) {
-      await syncCartItemToFirestore(activeFirebaseUid, product.id, nextQty);
-    }
-    showToast(`Added ${product.title} to cart`);
-    if (redirectToCart) {
-      navigateTo('cart');
+    try {
+      const res = await api.setCartItem(product.id, nextQty);
+      setCartItems(res.items);
+      showToast(`Added ${product.title} to cart`);
+      if (redirectToCart) {
+        navigateTo('cart');
+      }
+      if (activeFirebaseUid) {
+        void syncCartItemToFirestore(activeFirebaseUid, product.id, nextQty).catch(() => {});
+      }
+      return true;
+    } catch (err) {
+      const status = (err as Error & { status?: number })?.status;
+      if (status === 401) {
+        const recovered = await recoverFirebaseSessionIfAvailable();
+        if (recovered) {
+          try {
+            const retried = await api.setCartItem(product.id, nextQty);
+            setCartItems(retried.items);
+            showToast(`Added ${product.title} to cart`);
+            if (redirectToCart) {
+              navigateTo('cart');
+            }
+            if (activeFirebaseUid) {
+              void syncCartItemToFirestore(activeFirebaseUid, product.id, nextQty).catch(() => {});
+            }
+            return true;
+          } catch {
+            // fall through to guest cart fallback below
+          }
+        }
+        setAuthToken(null);
+        setUser(null);
+        applyGuestCartAdd();
+        return true;
+      }
+      showToast(err instanceof Error ? err.message : 'Unable to add item to cart.');
+      return false;
     }
   }
 
@@ -412,10 +688,25 @@ export default function App() {
     }
 
     const boundedQty = Math.max(0, quantity);
-    const res = await api.setCartItem(productId, boundedQty);
-    setCartItems(res.items);
-    if (activeFirebaseUid) {
-      await syncCartItemToFirestore(activeFirebaseUid, productId, boundedQty);
+    try {
+      const res = await api.setCartItem(productId, boundedQty);
+      setCartItems(res.items);
+      if (activeFirebaseUid) {
+        void syncCartItemToFirestore(activeFirebaseUid, productId, boundedQty).catch(() => {});
+      }
+    } catch (err) {
+      const status = (err as Error & { status?: number })?.status;
+      if (status === 401 && (await recoverFirebaseSessionIfAvailable())) {
+        const retried = await api.setCartItem(productId, boundedQty).catch(() => null);
+        if (retried) {
+          setCartItems(retried.items);
+          if (activeFirebaseUid) {
+            void syncCartItemToFirestore(activeFirebaseUid, productId, boundedQty).catch(() => {});
+          }
+          return;
+        }
+      }
+      showToast(err instanceof Error ? err.message : 'Unable to update cart quantity.');
     }
   }
 
@@ -426,14 +717,51 @@ export default function App() {
       return;
     }
     const previousItems = [...cartItems];
-    await api.clearCart();
+    try {
+      await api.clearCart();
+    } catch {
+      // clear UI even if session expired on server restart
+    }
     setCartItems([]);
+    showToast('Cart cleared');
     if (activeFirebaseUid) {
       for (const item of previousItems) {
-        await syncCartItemToFirestore(activeFirebaseUid, item.productId, 0);
+        void syncCartItemToFirestore(activeFirebaseUid, item.productId, 0).catch(() => {});
       }
     }
-    showToast('Cart cleared');
+  }
+
+  async function refreshBalanceAndGet(): Promise<number> {
+    if (!user) return 0;
+    try {
+      const me = await api.getProfile();
+      setUser(me.user);
+      return me.user.balance;
+    } catch {
+      return user.balance;
+    }
+  }
+
+  async function handleConfirmOrder() {
+    setCartOrderError(null);
+    if (hydratedCart.length === 0) return;
+
+    setConfirmingOrder(true);
+    try {
+      const productSubtotal = hydratedCart.reduce(
+        (sum, item) => sum + item.product.price * item.quantity,
+        0
+      );
+      const latestBalance = await refreshBalanceAndGet();
+      if (latestBalance < productSubtotal) {
+        setCartOrderError('Not enough balance');
+        showToast('Not enough balance');
+        return;
+      }
+      setShowConfirmCountdown(true);
+    } finally {
+      setConfirmingOrder(false);
+    }
   }
 
   function handleProceedToCheckout() {
@@ -684,9 +1012,11 @@ export default function App() {
         {view === 'cart' && (
           <CartView
             items={hydratedCart}
+            orderError={cartOrderError}
+            confirmingOrder={confirmingOrder}
             onUpdateQuantity={handleUpdateCartQuantity}
             onClearCart={handleClearCart}
-            onConfirmOrder={() => setShowConfirmCountdown(true)}
+            onConfirmOrder={handleConfirmOrder}
             onProceedToCheckout={handleProceedToCheckout}
             onContinueShopping={() => navigateTo('home')}
             onOpenProduct={handleOpenProduct}
@@ -700,6 +1030,8 @@ export default function App() {
             addresses={addresses}
             onBack={() => navigateTo('cart')}
             onAddAddress={handleAddAddress}
+            onEnsureFreshBalance={refreshBalanceAndGet}
+            onOrderErrorToast={showToast}
             onPlaceOrder={handlePlaceOrder}
           />
         )}
@@ -934,12 +1266,18 @@ export default function App() {
           onCompleteDone={async () => {
             setShowConfirmCountdown(false);
             if (user) {
-              const res = await api.claimCommission(cartItems);
-              setUser(res.user);
-              setCartItems([]);
-              const notifRes = await api.getNotifications();
-              setNotifications(notifRes.notifications);
-              showToast(`Order confirmed! ₹${res.commissionEarned.toLocaleString('en-IN')} added to your balance.`);
+              try {
+                const res = await api.claimCommission(cartItems);
+                setUser(res.user);
+                setCartItems([]);
+                const notifRes = await api.getNotifications();
+                setNotifications(notifRes.notifications);
+                showToast(`Order confirmed! ₹${res.commissionEarned.toLocaleString('en-IN')} added to your balance.`);
+              } catch (err) {
+                const message = err instanceof Error ? err.message : 'Unable to confirm order.';
+                setCartOrderError(message);
+                showToast(message);
+              }
             } else {
               await handleClearCart();
               showToast('Order confirmed! 30% commission earned.');
