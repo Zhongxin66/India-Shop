@@ -22,6 +22,11 @@ import {
   calculateShipping,
   type Product,
 } from '../shared/catalog';
+import {
+  COMMISSION_PACKAGES,
+  type CommissionPackage,
+  type CommissionPackageId,
+} from '../shared/commission';
 import type { Address, HydratedCartItem, User, WishlistEntry } from '../types';
 import { ProductMedia } from './ArtisanalArtwork';
 
@@ -54,24 +59,54 @@ export function WishlistView({
   onOpenProduct,
   onExplore,
 }: WishlistViewProps) {
-  const [searchQuery, setSearchQuery] = useState('');
-  const trimmedQuery = searchQuery.trim().toLowerCase();
+  const [searchInput, setSearchInput] = useState('');
+  const [submittedQuery, setSubmittedQuery] = useState('');
+  const [dismissedIds, setDismissedIds] = useState<string[]>([]);
 
-  const searchResults = trimmedQuery
+  const allMatchedResults = submittedQuery
     ? products.filter((product) => {
         if (product.wishlistOnly) {
-          return product.code.toLowerCase() === trimmedQuery;
+          return product.code.toLowerCase() === submittedQuery;
         }
         return (
-          product.code.toLowerCase().includes(trimmedQuery) ||
-          product.title.toLowerCase().includes(trimmedQuery) ||
-          product.category.toLowerCase().includes(trimmedQuery) ||
-          product.artisan.toLowerCase().includes(trimmedQuery) ||
-          product.origin.toLowerCase().includes(trimmedQuery) ||
-          product.description.toLowerCase().includes(trimmedQuery)
+          product.code.toLowerCase() === submittedQuery ||
+          product.code.toLowerCase().includes(submittedQuery) ||
+          product.title.toLowerCase().includes(submittedQuery) ||
+          product.category.toLowerCase().includes(submittedQuery) ||
+          product.artisan.toLowerCase().includes(submittedQuery) ||
+          product.origin.toLowerCase().includes(submittedQuery) ||
+          product.description.toLowerCase().includes(submittedQuery)
         );
       })
     : [];
+
+  const visibleSearchResults = allMatchedResults.filter(
+    (product) => !dismissedIds.includes(product.id)
+  );
+
+  function handleSearchSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const cleaned = searchInput.trim().toLowerCase();
+    setDismissedIds([]);
+    setSubmittedQuery(cleaned);
+  }
+
+  function handleClearSearch() {
+    setSearchInput('');
+    setSubmittedQuery('');
+    setDismissedIds([]);
+  }
+
+  function handleHeartProduct(productId: string) {
+    onAddToWishlist(productId);
+    if (visibleSearchResults.length <= 1) {
+      setSearchInput('');
+      setSubmittedQuery('');
+      setDismissedIds([]);
+    } else {
+      setDismissedIds((prev) => (prev.includes(productId) ? prev : [...prev, productId]));
+    }
+  }
 
   const savedItems = wishlistEntries
     .map((entry) => {
@@ -92,67 +127,83 @@ export function WishlistView({
         </span>
       </div>
 
-      {/* Product Search Box inside Wishlist */}
+      {/* Product Code Search Box + Explicit Search Button */}
       <section aria-label="Search product list" className="space-y-4">
-        <div className="relative">
-          <Search className="w-5 h-5 text-[#76615A] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search product list by code (e.g. KK-101), name, or craft..."
-            className="w-full min-h-[48px] pl-12 pr-12 rounded-2xl bg-white border border-[#E7DACB] text-sm sm:text-base text-[#1F1614] placeholder:text-[#8E776E] focus:outline-none focus:ring-2 focus:ring-[#6B1A1E]/20 focus:border-[#6B1A1E] shadow-xs"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label="Clear product search"
-              className="absolute right-2 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-[#76615A] hover:text-[#1F1614] rounded-xl"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
-        </div>
+        <form onSubmit={handleSearchSubmit} className="flex flex-col sm:flex-row gap-2.5">
+          <div className="relative flex-1">
+            <Search className="w-5 h-5 text-[#76615A] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={searchInput}
+              onChange={(e) => {
+                const next = e.target.value;
+                setSearchInput(next);
+                if (!next.trim()) {
+                  setSubmittedQuery('');
+                  setDismissedIds([]);
+                }
+              }}
+              placeholder="Enter product code (e.g. KK-101)..."
+              className="w-full min-h-[48px] pl-12 pr-11 rounded-2xl bg-white border border-[#E7DACB] text-sm sm:text-base text-[#1F1614] placeholder:text-[#8E776E] focus:outline-none focus:ring-2 focus:ring-[#6B1A1E]/20 focus:border-[#6B1A1E] shadow-xs"
+            />
+            {searchInput && (
+              <button
+                type="button"
+                onClick={handleClearSearch}
+                aria-label="Clear product search"
+                className="absolute right-2 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-[#76615A] hover:text-[#1F1614] rounded-xl"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+          <button
+            type="submit"
+            className="min-h-[48px] px-6 rounded-2xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-xs transition-colors"
+          >
+            <Search className="w-4 h-4" />
+            <span>Search</span>
+          </button>
+        </form>
 
-        {/* Search Results showing Product Image, Detail, Code & Heart Icon */}
-        {trimmedQuery && (
+        {/* Search Results showing Product Image, Full Detail, Code & Heart Icon */}
+        {submittedQuery && (visibleSearchResults.length > 0 || allMatchedResults.length === 0) && (
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-sm sm:text-base font-bold text-[#1F1614] tabular-nums">
-                Search Results ({searchResults.length})
+                Product Search Result ({visibleSearchResults.length})
               </h2>
               <button
                 type="button"
-                onClick={() => setSearchQuery('')}
+                onClick={handleClearSearch}
                 className="text-xs font-semibold text-[#6B1A1E] hover:underline"
               >
                 Clear Search
               </button>
             </div>
 
-            {searchResults.length === 0 ? (
+            {allMatchedResults.length === 0 ? (
               <div className="bg-white rounded-2xl border border-[#E7DACB] p-6 text-center">
                 <p className="text-sm font-semibold text-[#1F1614]">
-                  No products found for &ldquo;{searchQuery.trim()}&rdquo;
+                  No products found for &ldquo;{submittedQuery.toUpperCase()}&rdquo;
                 </p>
                 <p className="text-xs text-[#76615A] mt-1">
-                  Try searching with a product code (KK-101 to KK-109), craft name, or region.
+                  Enter a valid product code (e.g., KK-101) and click Search.
                 </p>
               </div>
             ) : (
-              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
-                {searchResults.map((product) => {
+              <div className="grid gap-4">
+                {visibleSearchResults.map((product) => {
                   const isSaved = wishlistIds.includes(product.id);
                   return (
                     <article
                       key={product.id}
-                      className="bg-white rounded-2xl border border-[#E7DACB] overflow-hidden flex flex-col shadow-xs"
+                      className="bg-white rounded-2xl border border-[#E7DACB] overflow-hidden grid sm:grid-cols-12 shadow-xs"
                     >
                       <button
                         type="button"
                         onClick={() => onOpenProduct(product)}
-                        className="aspect-[4/3] bg-[#F5ECE2] overflow-hidden block relative"
+                        className="sm:col-span-5 aspect-[4/3] sm:aspect-auto sm:min-h-[220px] bg-[#F5ECE2] overflow-hidden block relative"
                         aria-label={`View ${product.title}`}
                       >
                         <ProductMedia
@@ -163,49 +214,53 @@ export function WishlistView({
                         />
                       </button>
 
-                      <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-                        <div>
-                          <p className="text-xs font-medium text-[#76615A] tabular-nums">
+                      <div className="sm:col-span-7 p-4 sm:p-5 flex flex-col justify-between gap-3">
+                        <div className="space-y-1.5">
+                          <p className="text-xs font-semibold text-[#6B1A1E] tabular-nums">
                             Code: {product.code} · {product.category} · {product.origin}
                           </p>
                           <button
                             type="button"
                             onClick={() => onOpenProduct(product)}
-                            className="text-base font-bold text-[#1F1614] hover:text-[#6B1A1E] text-left mt-0.5"
+                            className="text-lg font-bold text-[#1F1614] hover:text-[#6B1A1E] text-left block"
                           >
                             {product.title}
                           </button>
-                          <p className="text-xs text-[#6B544D] mt-1 line-clamp-2 leading-relaxed">
+                          <p className="text-xs sm:text-sm text-[#5A423B] leading-relaxed">
                             {product.description}
                           </p>
-                          <p className="text-[11px] text-[#76615A] mt-1 truncate">
-                            {product.artisan}
-                          </p>
+                          <div className="pt-1 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#76615A]">
+                            <span>Artisan: {product.artisan}</span>
+                            {product.materials && <span>Materials: {product.materials}</span>}
+                            {product.dimensions && <span>Size: {product.dimensions}</span>}
+                          </div>
                         </div>
 
-                        <div className="pt-2.5 border-t border-[#F0E6D9] flex items-center justify-between gap-3 tabular-nums">
-                          <span className="text-lg font-bold text-[#6B1A1E]">
-                            ₹{product.price.toLocaleString('en-IN')}
-                          </span>
+                        <div className="pt-3 border-t border-[#F0E6D9] flex items-center justify-between gap-3 tabular-nums">
+                          <div className="flex items-baseline gap-2">
+                            <span className="text-xl font-bold text-[#6B1A1E]">
+                              ₹{product.price.toLocaleString('en-IN')}
+                            </span>
+                            {product.originalPrice && (
+                              <span className="text-xs text-[#8C746C] line-through">
+                                ₹{product.originalPrice.toLocaleString('en-IN')}
+                              </span>
+                            )}
+                          </div>
                           <button
                             type="button"
-                            onClick={() => onAddToWishlist(product.id)}
+                            onClick={() => handleHeartProduct(product.id)}
                             aria-label={
                               isSaved
-                                ? `${product.title} added to wishlist history`
+                                ? `Save ${product.title} to wishlist history`
                                 : `Add ${product.title} to wishlist history`
                             }
-                            className={`min-w-[44px] min-h-[44px] rounded-full border flex items-center justify-center transition-colors ${
-                              isSaved
-                                ? 'bg-[#6B1A1E]/10 border-[#6B1A1E] text-[#6B1A1E]'
-                                : 'bg-[#FAF4EC] border-[#DFD0C0] text-[#5A423B] hover:border-[#6B1A1E] hover:text-[#6B1A1E]'
-                            }`}
+                            className="min-w-[46px] min-h-[46px] px-4 rounded-full border border-[#6B1A1E] bg-[#6B1A1E]/10 hover:bg-[#6B1A1E] text-[#6B1A1E] hover:text-white flex items-center justify-center gap-2 transition-colors"
                           >
                             <Heart
-                              className={`w-5 h-5 ${
-                                isSaved ? 'fill-[#6B1A1E] text-[#6B1A1E]' : ''
-                              }`}
+                              className={`w-5 h-5 ${isSaved ? 'fill-current' : ''}`}
                             />
+                            <span className="text-xs font-semibold">Save</span>
                           </button>
                         </div>
                       </div>
@@ -249,46 +304,48 @@ export function WishlistView({
             </button>
           </div>
         ) : (
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
+          <div className="bg-white rounded-2xl border border-[#E7DACB] divide-y divide-[#EFE4D6] overflow-hidden">
             {savedItems.map(({ product, createdAt }) => (
               <article
                 key={product.id}
-                className="bg-white rounded-2xl border border-[#E7DACB] overflow-hidden flex flex-col"
+                className="p-3.5 sm:p-4 flex items-center gap-3.5 sm:gap-4 hover:bg-[#FCF9F5] transition-colors"
               >
                 <button
                   type="button"
                   onClick={() => onOpenProduct(product)}
-                  className="aspect-square bg-[#F5ECE2] overflow-hidden block relative"
+                  aria-label={`View ${product.title}`}
+                  className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-[#F5ECE2] overflow-hidden shrink-0 block border border-[#EFE4D6]"
                 >
                   <ProductMedia
                     image={product.image}
                     svgKey={product.svgKey}
                     alt={product.title}
-                    className="w-full h-full object-cover hover:scale-[1.03] transition-transform duration-300"
+                    className="w-full h-full object-cover hover:scale-[1.04] transition-transform duration-300"
                   />
                 </button>
-                <div className="p-4 flex-1 flex flex-col justify-between gap-2.5">
-                  <div>
-                    <p className="text-xs text-[#76615A] tabular-nums">
+
+                <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-4">
+                  <div className="min-w-0">
+                    <p className="text-[11px] sm:text-xs text-[#76615A] truncate tabular-nums">
                       Code: {product.code} · {product.category} · {product.origin}
                     </p>
                     <button
                       type="button"
                       onClick={() => onOpenProduct(product)}
-                      className="text-base font-bold text-[#1F1614] hover:text-[#6B1A1E] text-left mt-0.5"
+                      className="text-sm sm:text-base font-bold text-[#1F1614] hover:text-[#6B1A1E] text-left block truncate max-w-full"
                     >
                       {product.title}
                     </button>
-                    <p className="text-xs text-[#6B544D] mt-1 line-clamp-2">
+                    <p className="text-xs text-[#6B544D] truncate mt-0.5">
                       {product.description}
                     </p>
                   </div>
 
-                  <div className="pt-2 border-t border-[#F0E6D9] flex items-center justify-between gap-2 tabular-nums">
-                    <span className="text-base font-bold text-[#6B1A1E]">
+                  <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-center gap-2 shrink-0 tabular-nums">
+                    <span className="text-sm sm:text-base font-bold text-[#6B1A1E]">
                       ₹{product.price.toLocaleString('en-IN')}
                     </span>
-                    <span className="text-[11px] text-[#76615A]">
+                    <span className="text-[11px] text-[#76615A] whitespace-nowrap">
                       Saved {formatSavedTime(createdAt)}
                     </span>
                   </div>
@@ -515,8 +572,152 @@ export function CartView({
   );
 }
 
+interface CommissionPackageModalProps {
+  items: HydratedCartItem[];
+  selectedPackageId: CommissionPackageId;
+  confirming?: boolean;
+  error?: string | null;
+  onSelectPackage: (packageId: CommissionPackageId) => void;
+  onConfirmPackage: () => Promise<void> | void;
+  onClose: () => void;
+}
+
+export function CommissionPackageModal({
+  items,
+  selectedPackageId,
+  confirming = false,
+  error,
+  onSelectPackage,
+  onConfirmPackage,
+  onClose,
+}: CommissionPackageModalProps) {
+  const productSubtotal = items.reduce(
+    (sum, item) => sum + item.product.price * item.quantity,
+    0
+  );
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="package-select-title"
+      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs overflow-y-auto flex items-center justify-center p-4"
+    >
+      <div className="relative w-full max-w-md max-h-[90dvh] overflow-y-auto my-auto bg-white rounded-3xl border border-[#E7DACB] p-5 sm:p-7 shadow-xl space-y-5">
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close package selection"
+          className="absolute top-4 right-4 min-w-[40px] min-h-[40px] rounded-full bg-[#F3E9DC] hover:bg-[#E7DACB] flex items-center justify-center text-[#1F1614] transition-colors"
+        >
+          <X className="w-4 h-4" />
+        </button>
+
+        <div className="pr-10">
+          <h2
+            id="package-select-title"
+            className="font-display text-2xl font-bold text-[#1F1614]"
+          >
+            Select Commission Package
+          </h2>
+          <p className="text-xs sm:text-sm text-[#76615A] mt-1">
+            Choose one package below before confirming your order.
+          </p>
+        </div>
+
+        <div className="rounded-2xl bg-[#FAF4EC] border border-[#E7DACB] px-4 py-3 flex items-center justify-between text-xs sm:text-sm tabular-nums">
+          <span className="text-[#5A423B] font-medium">Order Product Price</span>
+          <span className="font-bold text-[#1F1614]">
+            ₹{formatInr(productSubtotal)}
+          </span>
+        </div>
+
+        <div className="space-y-3" role="radiogroup" aria-label="Commission packages">
+          {COMMISSION_PACKAGES.map((pkg) => {
+            const isSelected = pkg.id === selectedPackageId;
+            const estimatedCommission = Math.round(productSubtotal * pkg.rate * 100) / 100;
+            return (
+              <button
+                key={pkg.id}
+                type="button"
+                role="radio"
+                aria-checked={isSelected}
+                onClick={() => onSelectPackage(pkg.id)}
+                className={`w-full text-left rounded-2xl border p-4 transition-all flex items-center justify-between gap-3 ${
+                  isSelected
+                    ? 'border-[#6B1A1E] bg-[#6B1A1E]/[0.06] ring-2 ring-[#6B1A1E]/20'
+                    : 'border-[#E7DACB] bg-white hover:border-[#CBB6A0] hover:bg-[#FCF9F5]'
+                }`}
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <span
+                    className={`mt-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                      isSelected
+                        ? 'border-[#6B1A1E] bg-[#6B1A1E]'
+                        : 'border-[#CBB6A0] bg-white'
+                    }`}
+                  >
+                    {isSelected && <span className="w-2 h-2 rounded-full bg-white" />}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[#1F1614]">
+                      {pkg.title} · {pkg.percent}%
+                    </p>
+                    <p className="text-xs text-[#76615A] mt-0.5">
+                      {pkg.formulaLabel}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="text-right shrink-0 tabular-nums">
+                  <p className="text-sm font-bold text-[#065F46]">
+                    +₹{formatInr(estimatedCommission)}
+                  </p>
+                  <p className="text-[11px] font-semibold text-[#6B1A1E]">
+                    {pkg.percent}%
+                  </p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="rounded-xl bg-[#FDF2F2] border border-[#F2C6C6] px-4 py-3 text-sm font-semibold text-[#8A1C1C]"
+          >
+            {error}
+          </div>
+        )}
+
+        <div className="space-y-2.5 pt-1">
+          <button
+            type="button"
+            disabled={confirming}
+            onClick={onConfirmPackage}
+            className="w-full min-h-[48px] rounded-xl bg-[#6B1A1E] hover:bg-[#541216] disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+          >
+            <CheckCircle2 className="w-4 h-4" />
+            <span>{confirming ? 'Checking Balance...' : 'Confirm Order'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-full min-h-[42px] rounded-xl border border-[#E2D5C6] hover:bg-[#FAF4EC] text-xs font-semibold text-[#5A423B] transition-colors"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 interface OrderCountdownModalProps {
   items: HydratedCartItem[];
+  commissionPackage: CommissionPackage;
   onClose: () => void;
   onCompleteDone: () => void;
 }
@@ -536,6 +737,7 @@ function formatInr(amount: number): string {
 
 export function OrderCountdownModal({
   items,
+  commissionPackage,
   onClose,
   onCompleteDone,
 }: OrderCountdownModalProps) {
@@ -553,7 +755,8 @@ export function OrderCountdownModal({
     (sum, item) => sum + item.product.price * item.quantity,
     0
   );
-  const totalCommission = Math.round(productSubtotal * 0.3 * 100) / 100;
+  const totalCommission =
+    Math.round(productSubtotal * commissionPackage.rate * 100) / 100;
   const progressPercent = Math.round(((30 - secondsLeft) / 30) * 100);
   const isComplete = secondsLeft === 0;
 
@@ -588,7 +791,7 @@ export function OrderCountdownModal({
                 Confirming Your Order
               </h2>
               <p className="text-sm text-[#76615A] mt-1">
-                Processing your handmade items and calculating your 30% commission...
+                Processing your handmade items with {commissionPackage.title} ({commissionPackage.percent}% commission)...
               </p>
             </div>
 
@@ -614,7 +817,7 @@ export function OrderCountdownModal({
             </div>
 
             <div className="rounded-2xl bg-[#FAF4EC] border border-[#E7DACB] p-3.5 text-xs text-[#5A423B] flex items-center justify-between tabular-nums">
-              <span>Order Product Price</span>
+              <span>Order Product Price ({commissionPackage.title})</span>
               <span className="font-bold text-[#1F1614] text-sm">
                 ₹{formatInr(productSubtotal)}
               </span>
@@ -642,20 +845,20 @@ export function OrderCountdownModal({
                 Order Confirmed
               </h2>
               <p className="text-sm text-[#5A423B] mt-1">
-                Countdown complete (<span className="font-mono tabular-nums">00:00</span>). You earned 30% commission from the product price!
+                Countdown complete (<span className="font-mono tabular-nums">00:00</span>). You earned {commissionPackage.percent}% commission ({commissionPackage.title})!
               </p>
             </div>
 
             {/* Commission Highlight Card */}
             <div className="rounded-2xl bg-[#6B1A1E] text-white p-5 space-y-1.5 tabular-nums">
               <p className="text-xs font-medium text-[#F3D8A4]">
-                30% Commission Earned
+                {commissionPackage.title} · {commissionPackage.percent}% Commission Earned
               </p>
               <p className="text-4xl font-bold tracking-tight">
                 ₹{formatInr(totalCommission)}
               </p>
               <p className="text-xs text-[#F7E8D8]/85">
-                30% of ₹{formatInr(productSubtotal)} product price
+                {commissionPackage.percent}% of ₹{formatInr(productSubtotal)} product price
               </p>
             </div>
 
@@ -664,7 +867,8 @@ export function OrderCountdownModal({
               <p className="text-xs font-bold text-[#1F1614]">Product Breakdown</p>
               {items.map(({ product, quantity }) => {
                 const linePrice = product.price * quantity;
-                const lineCommission = Math.round(linePrice * 0.3 * 100) / 100;
+                const lineCommission =
+                  Math.round(linePrice * commissionPackage.rate * 100) / 100;
                 return (
                   <div
                     key={product.id}
@@ -679,7 +883,7 @@ export function OrderCountdownModal({
                       </p>
                     </div>
                     <span className="font-bold text-[#065F46] whitespace-nowrap shrink-0">
-                      +₹{formatInr(lineCommission)} (30%)
+                      +₹{formatInr(lineCommission)} ({commissionPackage.percent}%)
                     </span>
                   </div>
                 );

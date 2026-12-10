@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Eye, EyeOff, KeyRound, Lock, Phone } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, Lock, Phone, User as UserIcon } from 'lucide-react';
 import { api, setAuthToken } from '../lib/api';
 import { extractIndianMobileDigits, normalizeIndianPhone } from '../shared/phone';
 import type { User } from '../types';
@@ -23,6 +23,7 @@ export function AuthPanel({
   onCancel,
 }: AuthPanelProps) {
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
+  const [name, setName] = useState('');
   const [phoneDigits, setPhoneDigits] = useState('');
   const [password, setPassword] = useState('');
   const [invitationCode, setInvitationCode] = useState(DEFAULT_INVITATION_CODE);
@@ -37,6 +38,12 @@ export function AuthPanel({
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+
+    const trimmedName = name.trim();
+    if (mode === 'register' && (trimmedName.length < 2 || trimmedName.length > 80)) {
+      setError('Please enter your full name (at least 2 characters).');
+      return;
+    }
 
     const normalizedPhone = normalizeIndianPhone(phoneDigits);
     if (!normalizedPhone) {
@@ -62,6 +69,7 @@ export function AuthPanel({
       const response =
         mode === 'register'
           ? await api.register({
+              name: trimmedName,
               phone: normalizedPhone,
               password,
               invitationCode: trimmedInvitationCode,
@@ -142,6 +150,32 @@ export function AuthPanel({
       )}
 
       <form onSubmit={handleSubmit} className="space-y-4">
+        {mode === 'register' && (
+          <div>
+            <label
+              htmlFor="auth-name"
+              className="block text-xs font-semibold text-[#5A423B] mb-1.5"
+            >
+              Full Name
+            </label>
+            <div className="relative">
+              <UserIcon className="w-4 h-4 text-[#8C746C] absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                id="auth-name"
+                type="text"
+                autoComplete="name"
+                required
+                minLength={2}
+                maxLength={80}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Enter your full name"
+                className="w-full min-h-[46px] pl-10 pr-4 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm sm:text-base text-[#1F1614] focus:outline-none focus:ring-2 focus:ring-[#6B1A1E]/25 focus:border-[#6B1A1E]"
+              />
+            </div>
+          </div>
+        )}
+
         <div>
           <label
             htmlFor="auth-phone"

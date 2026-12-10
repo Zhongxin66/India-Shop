@@ -94,6 +94,9 @@ async function downloadCompositeTrackingPhoto(photo: TrackingPointPhoto) {
   ctx.fillStyle = '#2C1B19';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
+  canvas.width = 880;
+  canvas.height = 820;
+
   try {
     const img = new Image();
     img.crossOrigin = 'anonymous';
@@ -102,54 +105,16 @@ async function downloadCompositeTrackingPhoto(photo: TrackingPointPhoto) {
       img.onerror = () => reject(new Error('Failed to load tracking photo'));
       img.src = photo.photoUrl;
     });
-    ctx.drawImage(img, 0, 0, 1200, 700);
+    ctx.drawImage(img, 0, 0, 880, 820);
   } catch {
-    ctx.fillStyle = '#561317';
-    ctx.fillRect(0, 0, 1200, 700);
+    ctx.fillStyle = '#CFE5FB';
+    ctx.fillRect(0, 0, 880, 820);
   }
-
-  // Dark gradient footer stamp on image
-  const grad = ctx.createLinearGradient(0, 520, 0, 700);
-  grad.addColorStop(0, 'rgba(20, 12, 10, 0)');
-  grad.addColorStop(1, 'rgba(20, 12, 10, 0.92)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 520, 1200, 180);
-
-  ctx.fillStyle = '#2C1B19';
-  ctx.fillRect(0, 700, 1200, 200);
-
-  ctx.fillStyle = '#E6A82E';
-  ctx.font = 'bold 26px sans-serif';
-  ctx.fillText(
-    `KALAKART DELIVERY TRACKING POINT · ${photo.checkpointStage.toUpperCase()}`,
-    44,
-    746
-  );
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = 'bold 28px monospace';
-  ctx.fillText(`Tracking: ${photo.trackingCode}   |   ${photo.courierName}`, 44, 792);
-
-  ctx.fillStyle = '#F3D8A4';
-  ctx.font = '22px sans-serif';
-  ctx.fillText(
-    `Recipient: ${photo.recipientName} — ${photo.street}, ${photo.city} - ${photo.postalCode}`,
-    44,
-    834
-  );
-
-  ctx.fillStyle = '#DFCBB5';
-  ctx.font = '20px sans-serif';
-  ctx.fillText(
-    `Hub: ${photo.hubLocation} · Item: ${photo.productTitle} · Captured: ${formatDateTime(photo.capturedAt)}`,
-    44,
-    870
-  );
 
   const dataUrl = canvas.toDataURL('image/png');
   const link = document.createElement('a');
   link.href = dataUrl;
-  link.download = `kalakart-tracking-${photo.trackingCode}.png`;
+  link.download = `kalakart-india-map-${photo.trackingCode}.png`;
   link.click();
 }
 
@@ -236,8 +201,6 @@ export function AdminView({
   const [selectedAddress, setSelectedAddress] = useState<AdminAddressRecord | null>(null);
   const [photoStage, setPhotoStage] = useState(CHECKPOINT_STAGES[2]);
   const [photoTrackingCode, setPhotoTrackingCode] = useState('');
-  const [photoCourier, setPhotoCourier] = useState('BlueDart Artisan Express');
-  const [photoProductTitle, setPhotoProductTitle] = useState('Handcrafted Artisan Parcel');
   const [generatingPhoto, setGeneratingPhoto] = useState(false);
   const [latestGeneratedPhoto, setLatestGeneratedPhoto] = useState<TrackingPointPhoto | null>(
     null
@@ -398,6 +361,15 @@ export function AdminView({
       loadStaffConfig();
     }
   }, [hasAdminSession, activeTab, adminRole]);
+
+  useEffect(() => {
+    if (!hasAdminSession || adminRole !== 'admin' || activeTab !== 'addresses') return;
+    if (!addressSearch.trim()) return;
+    const timer = window.setTimeout(() => {
+      void loadAddressesAndPhotos(addressSearch);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [addressSearch, hasAdminSession, activeTab, adminRole]);
 
   async function handleAdminSetupOrLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -684,14 +656,13 @@ export function AdminView({
     try {
       const res = await api.adminGenerateTrackingPhoto(selectedAddress.id, {
         checkpointStage: photoStage,
+        companyOrigin: 'Company Storage (Jaipur)',
         trackingCode: photoTrackingCode.trim() || undefined,
-        courierName: photoCourier.trim() || undefined,
-        productTitle: photoProductTitle.trim() || undefined,
       });
       setLatestGeneratedPhoto(res.photo);
       setTrackingPhotos((prev) => [res.photo, ...prev]);
       setNotice(
-        `Generated delivery tracking point photo for ${res.photo.recipientName} (${res.photo.trackingCode}).`
+        `Generated navigation route map photo for ${res.photo.recipientName} (${res.photo.trackingCode}).`
       );
     } catch (err) {
       setErrorBanner(
@@ -1802,24 +1773,39 @@ export function AdminView({
                 e.preventDefault();
                 loadAddressesAndPhotos(addressSearch);
               }}
-              className="flex flex-col sm:flex-row gap-2"
+              className="bg-white rounded-2xl border border-[#E7DACB] p-4 space-y-2.5"
             >
-              <div className="relative flex-1">
-                <Search className="w-4 h-4 text-[#76615A] absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="search"
-                  value={addressSearch}
-                  onChange={(e) => setAddressSearch(e.target.value)}
-                  placeholder="Search user address by name, phone, street, city, or PIN..."
-                  className="w-full min-h-[44px] pl-10 pr-4 rounded-xl bg-white border border-[#E7DACB] text-sm"
-                />
-              </div>
-              <button
-                type="submit"
-                className="min-h-[44px] px-5 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-xs sm:text-sm font-semibold whitespace-nowrap"
+              <label
+                htmlFor="admin-address-phone-search"
+                className="block text-xs font-semibold text-[#5A423B]"
               >
-                Search
-              </button>
+                Search User Phone Number
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-[#76615A] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="admin-address-phone-search"
+                    type="search"
+                    value={addressSearch}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setAddressSearch(next);
+                      if (!next.trim()) {
+                        void loadAddressesAndPhotos('');
+                      }
+                    }}
+                    placeholder="Enter user phone number (e.g., 9876543210), name, or PIN..."
+                    className="w-full min-h-[44px] pl-10 pr-4 rounded-xl bg-[#FCF9F5] border border-[#DFD0C0] text-sm"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="min-h-[44px] px-5 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-xs sm:text-sm font-semibold whitespace-nowrap"
+                >
+                  Search
+                </button>
+              </div>
             </form>
 
             <div className="space-y-3">
@@ -1907,6 +1893,19 @@ export function AdminView({
                   </button>
                 </div>
 
+                <div className="rounded-xl bg-[#FAF4EC] border border-[#E7DACB] p-3.5 space-y-1 text-xs">
+                  <p className="font-semibold text-[#6B1A1E]">
+                    Default Delivery Route
+                  </p>
+                  <p className="text-[#1F1614]">
+                    <span className="font-semibold">From:</span> Company Storage (Jaipur)
+                  </p>
+                  <p className="text-[#1F1614]">
+                    <span className="font-semibold">To:</span> {selectedAddress.recipientName} —{' '}
+                    {selectedAddress.street}, {selectedAddress.city} - {selectedAddress.postalCode}
+                  </p>
+                </div>
+
                 <div className="grid sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-[#5A423B] mb-1">
@@ -1939,31 +1938,6 @@ export function AdminView({
                   </div>
                 </div>
 
-                <div className="grid sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-[#5A423B] mb-1">
-                      Courier Partner
-                    </label>
-                    <input
-                      type="text"
-                      value={photoCourier}
-                      onChange={(e) => setPhotoCourier(e.target.value)}
-                      className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-[#5A423B] mb-1">
-                      Parcel Product Detail
-                    </label>
-                    <input
-                      type="text"
-                      value={photoProductTitle}
-                      onChange={(e) => setPhotoProductTitle(e.target.value)}
-                      className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
-                    />
-                  </div>
-                </div>
-
                 <button
                   type="submit"
                   disabled={generatingPhoto}
@@ -1972,8 +1946,8 @@ export function AdminView({
                   <Camera className="w-4 h-4" />
                   <span>
                     {generatingPhoto
-                      ? 'Generating Tracking Photo...'
-                      : 'Generate Tracking Point Photo'}
+                      ? 'Generating Route Map Photo...'
+                      : 'Generate Route Map Photo'}
                   </span>
                 </button>
               </form>
@@ -1981,34 +1955,23 @@ export function AdminView({
 
             {latestGeneratedPhoto ? (
               <div className="bg-white rounded-2xl border border-[#E7DACB] overflow-hidden shadow-xs">
-                <div className="relative aspect-[4/3] bg-[#2C1B19]">
+                <div className="aspect-[88/82] bg-[#CFE5FB]">
                   <img
                     src={latestGeneratedPhoto.photoUrl}
-                    alt={`Delivery tracking point for ${latestGeneratedPhoto.recipientName}`}
+                    alt={`India delivery map for ${latestGeneratedPhoto.recipientName}`}
                     referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
+                    className="w-full h-full object-contain"
                   />
-                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent p-4 text-white">
-                    <p className="text-xs font-semibold text-[#F3D8A4] tabular-nums">
-                      {latestGeneratedPhoto.checkpointStage} · {latestGeneratedPhoto.trackingCode}
-                    </p>
-                    <p className="text-sm font-bold mt-0.5">
-                      {latestGeneratedPhoto.recipientName} — {latestGeneratedPhoto.street},{' '}
-                      {latestGeneratedPhoto.city} - {latestGeneratedPhoto.postalCode}
-                    </p>
-                    <p className="text-xs text-white/80 mt-0.5 tabular-nums">
-                      {latestGeneratedPhoto.hubLocation} · {formatDateTime(latestGeneratedPhoto.capturedAt)}
-                    </p>
-                  </div>
                 </div>
 
-                <div className="p-4 flex items-center justify-between gap-3">
+                <div className="p-4 flex items-center justify-between gap-3 border-t border-[#EFE4D6]">
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-[#1F1614] truncate">
-                      {latestGeneratedPhoto.productTitle}
+                      {latestGeneratedPhoto.trackingCode} · {latestGeneratedPhoto.checkpointStage}
                     </p>
                     <p className="text-xs text-[#76615A] truncate">
-                      Courier: {latestGeneratedPhoto.courierName}
+                      Company Storage → {latestGeneratedPhoto.recipientName} ({latestGeneratedPhoto.city} -{' '}
+                      {latestGeneratedPhoto.postalCode})
                     </p>
                   </div>
                   <button
@@ -2025,10 +1988,10 @@ export function AdminView({
               <div className="bg-white rounded-2xl border border-[#E7DACB] p-8 text-center space-y-2">
                 <Camera className="w-8 h-8 text-[#6B1A1E] mx-auto" />
                 <p className="font-semibold text-sm text-[#1F1614]">
-                  Select a user address to generate a tracking point photo
+                  Select a user address to generate a route map photo
                 </p>
                 <p className="text-xs text-[#76615A]">
-                  Click Generate Photo on any address on the left to capture a stamped courier hub or doorstep tracking point photo.
+                  Click Generate Photo on any address on the left to capture a navigation map from Company Storage to the user&apos;s address.
                 </p>
               </div>
             )}
@@ -2036,7 +1999,7 @@ export function AdminView({
             {trackingPhotos.length > 1 && (
               <div className="bg-white rounded-2xl border border-[#E7DACB] p-4 space-y-3">
                 <h3 className="text-xs font-bold text-[#5A423B]">
-                  Recent Tracking Point Photos ({trackingPhotos.length})
+                  Recent Route Map Photos ({trackingPhotos.length})
                 </h3>
                 <div className="space-y-2 max-h-64 overflow-y-auto">
                   {trackingPhotos.map((tp) => (
@@ -2054,14 +2017,14 @@ export function AdminView({
                         src={tp.photoUrl}
                         alt={tp.checkpointStage}
                         referrerPolicy="no-referrer"
-                        className="w-12 h-10 rounded-lg object-cover shrink-0"
+                        className="w-16 h-10 rounded-lg object-cover bg-[#F3EFE6] shrink-0"
                       />
                       <div className="min-w-0 flex-1">
                         <p className="text-xs font-bold text-[#1F1614] truncate tabular-nums">
                           {tp.trackingCode} · {tp.checkpointStage}
                         </p>
                         <p className="text-[11px] text-[#76615A] truncate">
-                          {tp.recipientName} — {tp.city} ({tp.postalCode})
+                          Company Storage → {tp.recipientName} ({tp.city} - {tp.postalCode})
                         </p>
                       </div>
                     </button>

@@ -1,4 +1,5 @@
 import type { Product } from '../shared/catalog';
+import type { CommissionPackageId } from '../shared/commission';
 import type {
   Address,
   AdminAddressRecord,
@@ -244,12 +245,12 @@ export const api = {
     });
   },
 
-  claimCommission(items: CartItem[]) {
-    return apiRequest<{ commissionEarned: number; user: User }>(
+  claimCommission(items: CartItem[], packageId: CommissionPackageId = 'pkg1') {
+    return apiRequest<{ commissionEarned: number; commissionPercent: number; user: User }>(
       '/api/auth/claim-commission',
       {
         method: 'POST',
-        body: JSON.stringify({ items }),
+        body: JSON.stringify({ items, packageId }),
       }
     );
   },
@@ -429,6 +430,7 @@ export const api = {
     addressId: string,
     payload: {
       checkpointStage: string;
+      companyOrigin?: string;
       trackingCode?: string;
       courierName?: string;
       productTitle?: string;

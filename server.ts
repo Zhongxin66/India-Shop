@@ -23,6 +23,7 @@ import {
 } from './server/firebaseAdmin.ts';
 import { CATEGORIES, calculateShipping } from './src/shared/catalog.ts';
 import { normalizeIndianPhone } from './src/shared/phone.ts';
+import { getCommissionPackage } from './src/shared/commission.ts';
 
 dotenv.config();
 
@@ -131,6 +132,10 @@ app.post('/api/auth/register', (req, res) => {
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   const invitationCode = cleanText(req.body?.invitationCode, 32);
 
+  if (rawName.length < 2) {
+    res.status(400).json({ error: 'Please enter your full name (at least 2 characters).' });
+    return;
+  }
   if (!normalizedPhone) {
     res.status(400).json({
       error: 'Please enter a valid 10-digit Indian mobile number (starting with 6, 7, 8, or 9).',
@@ -158,10 +163,7 @@ app.post('/api/auth/register', (req, res) => {
     return;
   }
 
-  const name =
-    rawName.length >= 2
-      ? rawName
-      : `Member ${normalizedPhone.slice(-4)}`;
+  const name = rawName;
   const userId = crypto.randomUUID();
   const now = new Date().toISOString();
   const passwordHash = hashPassword(password);
@@ -514,9 +516,20 @@ app.patch('/api/auth/profile', requireAuth, (req: AuthedRequest, res) => {
   });
 });
 
-// Claim 30% order commission into user balance
+// Claim selected package commission (30%, 60%, or 70%) into user balance
 app.post('/api/auth/claim-commission', requireAuth, (req: AuthedRequest, res) => {
   const userId = req.authUser!.id;
+  const rawPackageId = req.body?.packageId;
+  const selectedPackage =
+    rawPackageId === undefined
+      ? getCommissionPackage('pkg1')
+      : getCommissionPackage(rawPackageId);
+
+  if (!selectedPackage) {
+    res.status(400).json({ error: 'Please select a valid commission package.' });
+    return;
+  }
+
   const incoming = Array.isArray(req.body?.items) ? req.body.items : [];
   let subtotal = 0;
 
@@ -546,7 +559,7 @@ app.post('/api/auth/claim-commission', requireAuth, (req: AuthedRequest, res) =>
     return;
   }
 
-  const commissionEarned = Math.round(subtotal * 0.3 * 100) / 100;
+  const commissionEarned = Math.round(subtotal * selectedPackage.rate * 100) / 100;
   const nextBalance = Math.round((currentBalance + commissionEarned) * 100) / 100;
 
   db.prepare('UPDATE users SET balance = ? WHERE id = ?').run(nextBalance, userId);
@@ -557,13 +570,14 @@ app.post('/api/auth/claim-commission', requireAuth, (req: AuthedRequest, res) =>
   ).run(
     crypto.randomUUID(),
     userId,
-    '30% Commission Credited',
+    `${selectedPackage.percent}% Commission Credited (${selectedPackage.title})`,
     `₹${commissionEarned.toLocaleString('en-IN')} was added to your KalaKart balance.`,
     new Date().toISOString()
   );
 
   res.json({
     commissionEarned,
+    commissionPercent: selectedPackage.percent,
     user: {
       ...req.authUser!,
       balance: nextBalance,

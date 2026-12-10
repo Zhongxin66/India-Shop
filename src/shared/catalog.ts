@@ -46,6 +46,45 @@ export interface Product {
 
 export const HERO_BANNER_IMAGE = '/src/assets/images/hero_kalakart_artisan_1796291370173.jpg';
 
+export interface HeroSlide {
+  id: string;
+  image: string;
+  title: string;
+  caption: string;
+  alt: string;
+}
+
+export const HERO_BANNER_SLIDES: HeroSlide[] = [
+  {
+    id: 'artisan-loom',
+    image: '/src/assets/images/hero_artisan_loom_weaving_1796898580178.jpg',
+    title: 'Handloom & Textile Assembly',
+    caption: 'Artisans assembling handspun cotton yarns, block prints, and Kutch embroidery',
+    alt: 'Indian artisans assembling natural cotton yarns, block-printed fabrics, and hand-embroidered cushions in a sunlit workshop',
+  },
+  {
+    id: 'artisan-pottery',
+    image: '/src/assets/images/hero_artisan_pottery_workshop_1796898581128.jpg',
+    title: 'Terracotta & Pottery Craft',
+    caption: 'Master potters throwing clay vessels and hand-painting Jaipur floral vases',
+    alt: 'Indian craftspeople throwing terracotta pots on a wheel and hand-painting ceramic vases in an open-air workshop',
+  },
+  {
+    id: 'artisan-brass',
+    image: '/src/assets/images/hero_artisan_brass_craft_1796898583664.jpg',
+    title: 'Brass & Wood Inlay Workshop',
+    caption: 'Craftspeople assembling hammered brass lanterns and hand-carved wooden inlays',
+    alt: 'Indian metalcraft and wood artisans assembling pierced brass lanterns and carving wooden elephant inlays together at a craft bench',
+  },
+  {
+    id: 'heritage-collection',
+    image: '/src/assets/images/hero_kalakart_artisan_1796291370173.jpg',
+    title: 'Handmade Indian Treasures',
+    caption: 'Finished Rajasthani hand-painted ceramics and heirloom hammered brassware',
+    alt: 'Hand-painted Rajasthani ceramic vases and artisan brass vessels arranged on a carved wooden table',
+  },
+];
+
 export const CATEGORIES: CategoryInfo[] = [
   {
     id: 'Textiles',

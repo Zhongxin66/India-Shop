@@ -19,6 +19,7 @@ import {
   type SvgArtKey,
 } from '../src/shared/catalog.ts';
 import { normalizeIndianPhone } from '../src/shared/phone.ts';
+import { generateTrackingRouteMapSvg } from './trackingMap.ts';
 
 const ALLOWED_CATEGORIES = new Set<CategoryId>(CATEGORIES.map((c) => c.id));
 const ALLOWED_SVG_KEYS = new Set<SvgArtKey>([
@@ -968,6 +969,7 @@ adminRouter.patch('/products/:id', (req, res) => {
 // Address Management: search user addresses across all accounts
 adminRouter.get('/addresses', (req, res) => {
   const q = cleanText(req.query.q, 100).toLowerCase();
+  const qDigits = q.replace(/\D/g, '');
   const rows = db
     .prepare(
       `SELECT
@@ -999,7 +1001,12 @@ adminRouter.get('/addresses', (req, res) => {
   const addresses = rows
     .filter((r) => {
       if (!q) return true;
+      const phoneDigitsMatch =
+        qDigits.length >= 3 &&
+        (r.user_phone.replace(/\D/g, '').includes(qDigits) ||
+          r.phone.replace(/\D/g, '').includes(qDigits));
       return (
+        phoneDigitsMatch ||
         r.user_name.toLowerCase().includes(q) ||
         r.user_email.toLowerCase().includes(q) ||
         r.user_phone.toLowerCase().includes(q) ||
@@ -1037,10 +1044,11 @@ adminRouter.get('/tracking-photos', (_req, res) => {
     .prepare(
       `SELECT
         tp.id, tp.address_id, tp.user_id, tp.tracking_code, tp.checkpoint_stage,
-        tp.hub_location, tp.courier_name, tp.product_title, tp.photo_url, tp.captured_at,
-        a.recipient_name, a.street, a.city, a.postal_code
+        tp.company_origin, tp.hub_location, tp.courier_name, tp.product_title, tp.photo_url, tp.captured_at,
+        a.recipient_name, a.phone AS address_phone, u.phone AS user_phone, a.street, a.city, a.postal_code
       FROM tracking_photos tp
       INNER JOIN addresses a ON a.id = tp.address_id
+      INNER JOIN users u ON u.id = tp.user_id
       ORDER BY tp.captured_at DESC
       LIMIT 30`
     )
@@ -1050,12 +1058,15 @@ adminRouter.get('/tracking-photos', (_req, res) => {
     user_id: string;
     tracking_code: string;
     checkpoint_stage: string;
+    company_origin: string;
     hub_location: string;
     courier_name: string;
     product_title: string;
     photo_url: string;
     captured_at: string;
     recipient_name: string;
+    address_phone: string;
+    user_phone: string;
     street: string;
     city: string;
     postal_code: string;
@@ -1068,12 +1079,14 @@ adminRouter.get('/tracking-photos', (_req, res) => {
       userId: r.user_id,
       trackingCode: r.tracking_code,
       checkpointStage: r.checkpoint_stage,
+      companyOrigin: r.company_origin || 'Company Storage (Jaipur)',
       hubLocation: r.hub_location,
       courierName: r.courier_name,
       productTitle: r.product_title,
       photoUrl: r.photo_url,
       capturedAt: r.captured_at,
       recipientName: r.recipient_name,
+      recipientPhone: r.address_phone || r.user_phone || '',
       street: r.street,
       city: r.city,
       postalCode: r.postal_code,
@@ -1081,20 +1094,25 @@ adminRouter.get('/tracking-photos', (_req, res) => {
   });
 });
 
-// Generate photo of product delivery tracking point for a user address
+// Generate India navigation route map photo from company origin to user address
 adminRouter.post('/addresses/:id/tracking-photo', (req, res) => {
   const addressId = cleanText(req.params.id, 64);
   const addr = db
     .prepare(
-      `SELECT a.id, a.user_id, a.recipient_name, a.street, a.city, a.postal_code,
+      `SELECT a.id, a.user_id, a.recipient_name, a.phone AS address_phone, u.phone AS user_phone,
+              a.street, a.city, a.postal_code,
               (SELECT o.tracking_code FROM orders o WHERE o.user_id = a.user_id ORDER BY o.created_at DESC LIMIT 1) AS latest_tracking_code
-       FROM addresses a WHERE a.id = ?`
+       FROM addresses a
+       INNER JOIN users u ON u.id = a.user_id
+       WHERE a.id = ?`
     )
     .get(addressId) as
     | {
         id: string;
         user_id: string;
         recipient_name: string;
+        address_phone: string;
+        user_phone: string;
         street: string;
         city: string;
         postal_code: string;
@@ -1111,36 +1129,59 @@ adminRouter.post('/addresses/:id/tracking-photo', (req, res) => {
   const checkpointStage = CHECKPOINT_STAGE_PHOTOS[stageInput]
     ? stageInput
     : 'Out for Delivery';
-  const photoUrl = CHECKPOINT_STAGE_PHOTOS[checkpointStage];
 
+  const companyOrigin = 'Company Storage (Jaipur)';
   const trackingCode =
     cleanText(req.body?.trackingCode, 32) ||
     addr.latest_tracking_code ||
     `BD-${crypto.randomInt(1000000, 9999999)}`;
-  const courierName =
-    cleanText(req.body?.courierName, 60) || 'BlueDart Artisan Express';
-  const productTitle =
-    cleanText(req.body?.productTitle, 100) || 'Handcrafted Artisan Parcel';
+  const courierName = 'Company Storage Dispatch';
+  const productTitle = `Company Storage → ${addr.city} (${addr.postal_code})`;
+  const recipientPhone = addr.address_phone || addr.user_phone || '';
 
-  const hubLocation =
-    checkpointStage === 'Doorstep Delivered' || checkpointStage === 'Out for Delivery'
-      ? `${addr.city} Last-Mile Point (${addr.postal_code})`
-      : `${addr.city} Regional Sorting Hub`;
+  const hubLocation = `Company Storage → ${addr.street}, ${addr.city} - ${addr.postal_code}`;
 
   const id = crypto.randomUUID();
   const capturedAt = new Date().toISOString();
+  const filename = `track-map-${id}.svg`;
+  const resolvedUploadsDir = path.resolve(uploadsDir);
+  const targetMapPath = path.resolve(resolvedUploadsDir, filename);
+
+  if (!targetMapPath.startsWith(resolvedUploadsDir + path.sep)) {
+    res.status(400).json({ error: 'Invalid tracking map file destination.' });
+    return;
+  }
+
+  const svgMarkup = generateTrackingRouteMapSvg({
+    trackingCode,
+    checkpointStage,
+    companyOrigin,
+    hubLocation,
+    courierName,
+    productTitle,
+    recipientName: addr.recipient_name,
+    recipientPhone,
+    street: addr.street,
+    city: addr.city,
+    postalCode: addr.postal_code,
+    capturedAt,
+  });
+
+  fs.writeFileSync(targetMapPath, svgMarkup, 'utf8');
+  const photoUrl = `/uploads/${filename}`;
 
   db.prepare(
     `INSERT INTO tracking_photos (
-      id, address_id, user_id, tracking_code, checkpoint_stage,
+      id, address_id, user_id, tracking_code, checkpoint_stage, company_origin,
       hub_location, courier_name, product_title, photo_url, captured_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id,
     addr.id,
     addr.user_id,
     trackingCode,
     checkpointStage,
+    companyOrigin,
     hubLocation,
     courierName,
     productTitle,
@@ -1155,12 +1196,14 @@ adminRouter.post('/addresses/:id/tracking-photo', (req, res) => {
       userId: addr.user_id,
       trackingCode,
       checkpointStage,
+      companyOrigin,
       hubLocation,
       courierName,
       productTitle,
       photoUrl,
       capturedAt,
       recipientName: addr.recipient_name,
+      recipientPhone,
       street: addr.street,
       city: addr.city,
       postalCode: addr.postal_code,

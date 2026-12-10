@@ -116,12 +116,14 @@ export interface TrackingPointPhoto {
   userId: string;
   trackingCode: string;
   checkpointStage: string;
+  companyOrigin?: string;
   hubLocation: string;
   courierName: string;
   productTitle: string;
   photoUrl: string;
   capturedAt: string;
   recipientName: string;
+  recipientPhone?: string;
   street: string;
   city: string;
   postalCode: string;

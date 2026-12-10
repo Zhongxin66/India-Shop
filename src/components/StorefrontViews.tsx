@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Bell,
   Check,
+  ChevronLeft,
   ChevronRight,
   Heart,
   Leaf,
@@ -18,7 +19,7 @@ import {
 } from 'lucide-react';
 import {
   CATEGORIES,
-  HERO_BANNER_IMAGE,
+  HERO_BANNER_SLIDES,
   PRODUCTS,
   type CategoryId,
   type Product,
@@ -69,7 +70,36 @@ export function HomeView({
   onOpenProfile,
 }: HomeViewProps) {
   const [justAddedId, setJustAddedId] = useState<string | null>(null);
+  const [heroSlideIndex, setHeroSlideIndex] = useState(0);
+  const [heroPaused, setHeroPaused] = useState(false);
   const isFiltering = Boolean(searchQuery.trim()) || selectedCategory !== 'All';
+
+  useEffect(() => {
+    if (heroPaused || HERO_BANNER_SLIDES.length <= 1) return;
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setHeroSlideIndex((prev) => (prev + 1) % HERO_BANNER_SLIDES.length);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [heroPaused]);
+
+  const activeHeroSlide =
+    HERO_BANNER_SLIDES[heroSlideIndex] ?? HERO_BANNER_SLIDES[0];
+
+  const handlePrevHeroSlide = () => {
+    setHeroSlideIndex(
+      (prev) => (prev - 1 + HERO_BANNER_SLIDES.length) % HERO_BANNER_SLIDES.length
+    );
+  };
+
+  const handleNextHeroSlide = () => {
+    setHeroSlideIndex((prev) => (prev + 1) % HERO_BANNER_SLIDES.length);
+  };
 
   const publicProducts = products.filter((p) => !p.wishlistOnly);
 
@@ -153,14 +183,97 @@ export function HomeView({
             </div>
           </div>
 
-          <div className="relative lg:col-span-6 min-h-[210px] lg:min-h-full">
-            <img
-              src={HERO_BANNER_IMAGE}
-              alt="Hand-painted Rajasthani ceramic vases and artisan brass vessels"
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#3A0C0F]/60 via-transparent to-transparent lg:bg-gradient-to-r lg:from-[#3A0C0F]/55 lg:via-transparent" />
+          <div
+            role="region"
+            aria-roledescription="carousel"
+            aria-label="Indian handmade products and artisan workshop showcase"
+            onMouseEnter={() => setHeroPaused(true)}
+            onMouseLeave={() => setHeroPaused(false)}
+            onFocus={() => setHeroPaused(true)}
+            onBlur={() => setHeroPaused(false)}
+            className="relative lg:col-span-6 min-h-[240px] sm:min-h-[300px] lg:min-h-full bg-[#3A0C0F] overflow-hidden select-none"
+          >
+            {HERO_BANNER_SLIDES.map((slide, index) => {
+              const isActive = index === heroSlideIndex;
+              return (
+                <img
+                  key={slide.id}
+                  src={slide.image}
+                  alt={slide.alt}
+                  referrerPolicy="no-referrer"
+                  aria-hidden={!isActive}
+                  className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-500 ${
+                    isActive ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                  }`}
+                />
+              );
+            })}
+
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#1F0709]/90 via-[#1F0709]/30 to-transparent lg:bg-gradient-to-r lg:from-[#3A0C0F]/65 lg:via-transparent lg:to-transparent" />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-[#180507]/90 via-[#180507]/50 to-transparent" />
+
+            {/* Slide Controls */}
+            <div className="absolute top-3 right-3 z-20 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handlePrevHeroSlide}
+                aria-label="Previous slide"
+                className="min-w-[40px] min-h-[40px] rounded-full bg-[#1F0709]/65 hover:bg-[#1F0709]/85 border border-white/20 text-white flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6A82E]"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={handleNextHeroSlide}
+                aria-label="Next slide"
+                className="min-w-[40px] min-h-[40px] rounded-full bg-[#1F0709]/65 hover:bg-[#1F0709]/85 border border-white/20 text-white flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6A82E]"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Clean Unboxed Slide Caption & Indicators */}
+            <div className="relative z-10 h-full min-h-[240px] sm:min-h-[300px] lg:min-h-full flex flex-col justify-end p-4 sm:p-6">
+              <div className="flex items-end justify-between gap-4">
+                <div className="min-w-0 max-w-md">
+                  <p className="text-sm sm:text-base font-semibold text-[#F3D8A4] leading-snug">
+                    {activeHeroSlide.title}
+                  </p>
+                  <p className="text-xs sm:text-sm text-[#F7E8D8]/95 mt-0.5 line-clamp-2 leading-relaxed">
+                    {activeHeroSlide.caption}
+                  </p>
+                </div>
+
+                <div
+                  className="flex items-center gap-1.5 shrink-0 pb-0.5"
+                  role="tablist"
+                  aria-label="Select workshop slide"
+                >
+                  {HERO_BANNER_SLIDES.map((slide, index) => {
+                    const active = index === heroSlideIndex;
+                    return (
+                      <button
+                        key={slide.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        aria-label={`Show slide ${index + 1}: ${slide.title}`}
+                        onClick={() => setHeroSlideIndex(index)}
+                        className="min-w-[24px] min-h-[32px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6A82E] rounded"
+                      >
+                        <span
+                          className={`block h-1.5 rounded-full transition-all duration-300 ${
+                            active
+                              ? 'w-5 bg-[#E6A82E]'
+                              : 'w-2 bg-white/50 hover:bg-white/80'
+                          }`}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </section>

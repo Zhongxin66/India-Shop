@@ -82,6 +82,7 @@ db.exec(`
     user_id TEXT NOT NULL,
     tracking_code TEXT NOT NULL,
     checkpoint_stage TEXT NOT NULL,
+    company_origin TEXT NOT NULL DEFAULT 'KalaKart Fulfillment HQ, Jaipur',
     hub_location TEXT NOT NULL,
     courier_name TEXT NOT NULL,
     product_title TEXT NOT NULL,
@@ -264,6 +265,16 @@ const productColumns = db.prepare('PRAGMA table_info(products)').all() as Array<
 const existingProductColNames = new Set(productColumns.map((c) => c.name));
 if (!existingProductColNames.has('wishlist_only')) {
   db.exec(`ALTER TABLE products ADD COLUMN wishlist_only INTEGER NOT NULL DEFAULT 0;`);
+}
+
+const trackingPhotoColumns = db
+  .prepare('PRAGMA table_info(tracking_photos)')
+  .all() as Array<{ name: string }>;
+const existingTrackingColNames = new Set(trackingPhotoColumns.map((c) => c.name));
+if (!existingTrackingColNames.has('company_origin')) {
+  db.exec(
+    `ALTER TABLE tracking_photos ADD COLUMN company_origin TEXT NOT NULL DEFAULT 'KalaKart Fulfillment HQ, Jaipur';`
+  );
 }
 
 const productCountRow = db

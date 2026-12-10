@@ -24,6 +24,11 @@ import {
 } from './lib/firestoreSync';
 import { useFirebase } from './components/FirebaseProvider';
 import { PRODUCTS, type Product } from './shared/catalog';
+import {
+  COMMISSION_PACKAGES,
+  getCommissionPackage,
+  type CommissionPackageId,
+} from './shared/commission';
 import type {
   Address,
   AppNotification,
@@ -41,6 +46,7 @@ import { AuthPanel } from './components/AuthPanel';
 import {
   CartView,
   CheckoutView,
+  CommissionPackageModal,
   OrderCountdownModal,
   WishlistView,
 } from './components/CartCheckoutViews';
@@ -71,6 +77,10 @@ export default function App() {
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [pendingCheckoutAfterAuth, setPendingCheckoutAfterAuth] = useState(false);
+  const [showPackageSelectModal, setShowPackageSelectModal] = useState(false);
+  const [selectedCommissionPkgId, setSelectedCommissionPkgId] =
+    useState<CommissionPackageId>('pkg1');
+  const [packageModalError, setPackageModalError] = useState<string | null>(null);
   const [showConfirmCountdown, setShowConfirmCountdown] = useState(false);
   const [cartOrderError, setCartOrderError] = useState<string | null>(null);
   const [confirmingOrder, setConfirmingOrder] = useState(false);
@@ -742,8 +752,16 @@ export default function App() {
     }
   }
 
-  async function handleConfirmOrder() {
+  function handleConfirmOrder() {
     setCartOrderError(null);
+    setPackageModalError(null);
+    if (hydratedCart.length === 0) return;
+    setShowPackageSelectModal(true);
+  }
+
+  async function handleConfirmSelectedPackage() {
+    setCartOrderError(null);
+    setPackageModalError(null);
     if (hydratedCart.length === 0) return;
 
     setConfirmingOrder(true);
@@ -754,10 +772,12 @@ export default function App() {
       );
       const latestBalance = await refreshBalanceAndGet();
       if (latestBalance < productSubtotal) {
+        setPackageModalError('Not enough balance');
         setCartOrderError('Not enough balance');
         showToast('Not enough balance');
         return;
       }
+      setShowPackageSelectModal(false);
       setShowConfirmCountdown(true);
     } finally {
       setConfirmingOrder(false);
@@ -1258,33 +1278,67 @@ export default function App() {
         </div>
       )}
 
-      {/* 30-Second Confirm Order Countdown Modal */}
-      {showConfirmCountdown && hydratedCart.length > 0 && (
-        <OrderCountdownModal
+      {/* 3-Option Commission Package Selection Modal */}
+      {showPackageSelectModal && hydratedCart.length > 0 && (
+        <CommissionPackageModal
           items={hydratedCart}
-          onClose={() => setShowConfirmCountdown(false)}
-          onCompleteDone={async () => {
-            setShowConfirmCountdown(false);
-            if (user) {
-              try {
-                const res = await api.claimCommission(cartItems);
-                setUser(res.user);
-                setCartItems([]);
-                const notifRes = await api.getNotifications();
-                setNotifications(notifRes.notifications);
-                showToast(`Order confirmed! ₹${res.commissionEarned.toLocaleString('en-IN')} added to your balance.`);
-              } catch (err) {
-                const message = err instanceof Error ? err.message : 'Unable to confirm order.';
-                setCartOrderError(message);
-                showToast(message);
-              }
-            } else {
-              await handleClearCart();
-              showToast('Order confirmed! 30% commission earned.');
+          selectedPackageId={selectedCommissionPkgId}
+          confirming={confirmingOrder}
+          error={packageModalError}
+          onSelectPackage={(pkgId) => {
+            setSelectedCommissionPkgId(pkgId);
+            setPackageModalError(null);
+          }}
+          onConfirmPackage={handleConfirmSelectedPackage}
+          onClose={() => {
+            if (!confirmingOrder) {
+              setShowPackageSelectModal(false);
+              setPackageModalError(null);
             }
           }}
         />
       )}
+
+      {/* 30-Second Confirm Order Countdown Modal */}
+      {showConfirmCountdown && hydratedCart.length > 0 && (() => {
+        const activeCommissionPackage =
+          getCommissionPackage(selectedCommissionPkgId) ?? COMMISSION_PACKAGES[0];
+        return (
+          <OrderCountdownModal
+            items={hydratedCart}
+            commissionPackage={activeCommissionPackage}
+            onClose={() => setShowConfirmCountdown(false)}
+            onCompleteDone={async () => {
+              setShowConfirmCountdown(false);
+              if (user) {
+                try {
+                  const res = await api.claimCommission(
+                    cartItems,
+                    activeCommissionPackage.id
+                  );
+                  setUser(res.user);
+                  setCartItems([]);
+                  const notifRes = await api.getNotifications();
+                  setNotifications(notifRes.notifications);
+                  showToast(
+                    `Order confirmed (${activeCommissionPackage.percent}%)! ₹${res.commissionEarned.toLocaleString('en-IN')} added to your balance.`
+                  );
+                } catch (err) {
+                  const message =
+                    err instanceof Error ? err.message : 'Unable to confirm order.';
+                  setCartOrderError(message);
+                  showToast(message);
+                }
+              } else {
+                await handleClearCart();
+                showToast(
+                  `Order confirmed! ${activeCommissionPackage.percent}% commission earned.`
+                );
+              }
+            }}
+          />
+        );
+      })()}
 
       {/* Frozen Account Blocking Pop-Up */}
       {isAccountFrozen && frozenModalOpen && (
