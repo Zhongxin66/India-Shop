@@ -52,7 +52,7 @@ const ALLOWED_PAYMENT_METHODS = new Set([
   'Cash on Delivery',
 ]);
 const ORDER_STEPS = ['Order Placed', 'Packed', 'Shipped', 'Delivered'] as const;
-const REQUIRED_INVITATION_CODE = '91168IN';
+const REQUIRED_INVITATION_CODE = 'INF541';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -388,10 +388,16 @@ app.post('/api/auth/firebase', async (req, res) => {
         : now;
     const unusableSecretHash = hashPassword(crypto.randomBytes(24).toString('hex'));
 
+    const resolvedVipLevel = cloudProfile?.vipLevel || 'VIP 1';
+    const resolvedCreditScore = cloudProfile?.creditScore ?? 100;
+    const resolvedBalance = cloudProfile?.balance ?? 0;
+    const resolvedAccountStatus = cloudProfile?.accountStatus ?? 'active';
+
     db.prepare(
       `INSERT INTO users (
-        id, name, email, phone, password_hash, default_payment_method, firebase_uid, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        id, name, email, phone, password_hash, default_payment_method,
+        vip_level, credit_score, balance, account_status, firebase_uid, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       candidateUserId,
       resolvedName,
@@ -399,6 +405,10 @@ app.post('/api/auth/firebase', async (req, res) => {
       phoneToStore,
       unusableSecretHash,
       resolvedPaymentMethod,
+      resolvedVipLevel,
+      resolvedCreditScore,
+      resolvedBalance,
+      resolvedAccountStatus,
       firebaseUid,
       resolvedCreatedAt
     );
@@ -425,10 +435,10 @@ app.post('/api/auth/firebase', async (req, res) => {
         email: email || cleanText(cloudProfile?.email ?? '', 120).toLowerCase(),
         phone: phoneToStore.startsWith('fb:') ? '' : phoneToStore,
         defaultPaymentMethod: resolvedPaymentMethod,
-        vipLevel: 'VIP 1',
-        creditScore: 100,
-        balance: 0,
-        accountStatus: 'active',
+        vipLevel: resolvedVipLevel,
+        creditScore: resolvedCreditScore,
+        balance: resolvedBalance,
+        accountStatus: resolvedAccountStatus,
         createdAt: resolvedCreatedAt,
       },
     });
@@ -468,7 +478,8 @@ app.patch('/api/auth/profile', requireAuth, (req: AuthedRequest, res) => {
   const user = req.authUser!;
   const name = cleanText(req.body?.name, 80) || user.name;
   let phone = user.phone;
-  if (req.body?.phone !== undefined) {
+  const hasPhoneUpdate = req.body?.phone !== undefined;
+  if (hasPhoneUpdate) {
     const normalized = normalizeIndianPhone(req.body.phone);
     if (!normalized) {
       res.status(400).json({
@@ -502,9 +513,15 @@ app.patch('/api/auth/profile', requireAuth, (req: AuthedRequest, res) => {
     return;
   }
 
-  db.prepare(
-    `UPDATE users SET name = ?, phone = ?, default_payment_method = ? WHERE id = ?`
-  ).run(name, phone, payment, user.id);
+  if (hasPhoneUpdate) {
+    db.prepare(
+      `UPDATE users SET name = ?, phone = ?, default_payment_method = ? WHERE id = ?`
+    ).run(name, phone, payment, user.id);
+  } else {
+    db.prepare(
+      `UPDATE users SET name = ?, default_payment_method = ? WHERE id = ?`
+    ).run(name, payment, user.id);
+  }
 
   res.json({
     user: {

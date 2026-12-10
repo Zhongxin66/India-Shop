@@ -14,7 +14,16 @@ import {
 } from 'firebase/firestore';
 import firebaseBlueprint from '../../firebase-blueprint.json';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import type { Address, CartItem, Order, User, WishlistEntry } from '../types';
+import type { CategoryId, Product, SvgArtKey } from '../shared/catalog';
+import type {
+  Address,
+  AdminUserRecord,
+  CartItem,
+  Order,
+  TrackingPointPhoto,
+  User,
+  WishlistEntry,
+} from '../types';
 
 const ID_PATTERN = new RegExp(
   firebaseBlueprint.entities.UserCloudProfile.properties.uid.pattern
@@ -26,6 +35,10 @@ const ALLOWED_PAYMENT_METHODS = new Set<string>(
 
 const ALLOWED_ORDER_STATUSES = new Set<string>(
   firebaseBlueprint.entities.CloudOrder.properties.status.enum
+);
+
+const ALLOWED_VIP_LEVELS = new Set<string>(
+  firebaseBlueprint.entities.UserCloudProfile.properties.vipLevel.enum
 );
 
 function boundText(value: string | undefined | null, maxLen: number, fallback = ''): string {
@@ -56,6 +69,24 @@ function resolveOrderStatus(status: string | undefined): string {
   return 'Order Placed';
 }
 
+function resolveVipLevel(vipLevel: string | undefined): string {
+  if (vipLevel && ALLOWED_VIP_LEVELS.has(vipLevel)) {
+    return vipLevel;
+  }
+  return 'VIP 1';
+}
+
+function toIsoTimestamp(value: unknown, fallback?: string): string {
+  const ts = value as { toDate?: () => Date } | undefined;
+  if (ts && typeof ts.toDate === 'function') {
+    return ts.toDate().toISOString();
+  }
+  if (typeof value === 'string' && value.trim()) {
+    return value;
+  }
+  return fallback ?? new Date().toISOString();
+}
+
 export async function syncUserProfileToFirestore(
   uid: string,
   user: User,
@@ -75,7 +106,7 @@ export async function syncUserProfileToFirestore(
     profileProps.email.maxLength,
     ''
   );
-  const resolvedLoginMethod = options?.loginMethod ?? 'phone_linked';
+  const resolvedLoginMethod = options?.loginMethod ?? 'google';
   const resolvedInvitationCode = boundText(
     options?.invitationCode,
     profileProps.invitationCode.maxLength,
@@ -97,6 +128,10 @@ export async function syncUserProfileToFirestore(
     if (!snap.exists()) {
       await setDoc(ref, {
         ...basePayload,
+        vipLevel: 'VIP 1',
+        creditScore: 100,
+        balance: 0,
+        accountStatus: 'active',
         ...(resolvedInvitationCode ? { invitationCode: resolvedInvitationCode } : {}),
         lastLoginAt: serverTimestamp(),
         createdAt: serverTimestamp(),
@@ -255,6 +290,23 @@ export async function syncCartItemToFirestore(
   }
 }
 
+export async function clearCartInFirestore(uid: string): Promise<void> {
+  const safeUid = sanitizeDocId(uid);
+  const path = `users/${safeUid}/cart`;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'users', safeUid, 'cart'),
+        where('ownerId', '==', safeUid),
+        limit(50)
+      )
+    );
+    await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function syncOrderToFirestore(uid: string, order: Order): Promise<void> {
   const safeUid = sanitizeDocId(uid);
   const safeOrderId = sanitizeDocId(order.id);
@@ -399,14 +451,9 @@ export async function loadUserCloudSnapshot(uid: string): Promise<{
 
   const wishlist: WishlistEntry[] = wishSnap.docs.map((d) => {
     const data = d.data();
-    const createdAtTs = data.createdAt as { toDate?: () => Date } | undefined;
-    const createdAt =
-      createdAtTs && typeof createdAtTs.toDate === 'function'
-        ? createdAtTs.toDate().toISOString()
-        : new Date().toISOString();
     return {
       productId: typeof data.productId === 'string' ? data.productId : d.id,
-      createdAt,
+      createdAt: toIsoTimestamp(data.createdAt),
     };
   });
 
@@ -422,14 +469,11 @@ export async function loadUserCloudSnapshot(uid: string): Promise<{
 
   const orders: Order[] = orderSnap.docs.map((d) => {
     const data = d.data();
-    const createdAtTs = data.createdAt as { toDate?: () => Date } | undefined;
-    const createdAt =
-      createdAtTs && typeof createdAtTs.toDate === 'function'
-        ? createdAtTs.toDate().toISOString()
-        : new Date().toISOString();
     return {
       id: typeof data.orderNumber === 'string' ? data.orderNumber : d.id,
-      status: resolveOrderStatus(typeof data.status === 'string' ? data.status : undefined) as Order['status'],
+      status: resolveOrderStatus(
+        typeof data.status === 'string' ? data.status : undefined
+      ) as Order['status'],
       subtotal: typeof data.subtotal === 'number' ? data.subtotal : 0,
       shipping: typeof data.shipping === 'number' ? data.shipping : 0,
       total: typeof data.total === 'number' ? data.total : 0,
@@ -442,7 +486,7 @@ export async function loadUserCloudSnapshot(uid: string): Promise<{
       trackingCode: typeof data.trackingCode === 'string' ? data.trackingCode : d.id,
       expectedDelivery:
         typeof data.expectedDelivery === 'string' ? data.expectedDelivery : '5-7 days',
-      createdAt,
+      createdAt: toIsoTimestamp(data.createdAt),
       items: [],
     };
   });
@@ -503,4 +547,381 @@ export function subscribeUserCloudActivity(
     unsubWishlist();
     unsubOrders();
   };
+}
+
+function docToProduct(id: string, data: Record<string, unknown>): Product {
+  const price = typeof data.price === 'number' && data.price > 0 ? Math.round(data.price) : 999;
+  const originalPrice =
+    typeof data.originalPrice === 'number' && data.originalPrice >= price
+      ? Math.round(data.originalPrice)
+      : undefined;
+  return {
+    id,
+    code: typeof data.code === 'string' ? data.code : id.toUpperCase(),
+    title: typeof data.title === 'string' ? data.title : 'Handmade Artisan Craft',
+    category: (typeof data.category === 'string' ? data.category : 'Others') as CategoryId,
+    price,
+    ...(originalPrice !== undefined ? { originalPrice } : {}),
+    ...(typeof data.discountLabel === 'string' && data.discountLabel
+      ? { discountLabel: data.discountLabel }
+      : {}),
+    rating: typeof data.rating === 'number' ? data.rating : 4.8,
+    reviewCount: typeof data.reviewCount === 'number' ? Math.round(data.reviewCount) : 0,
+    artisan: typeof data.artisan === 'string' ? data.artisan : 'KalaKart Artisan Guild',
+    origin: typeof data.origin === 'string' ? data.origin : 'India',
+    description: typeof data.description === 'string' ? data.description : '',
+    materials:
+      typeof data.materials === 'string' && data.materials
+        ? data.materials
+        : 'Handcrafted natural materials',
+    dimensions:
+      typeof data.dimensions === 'string' && data.dimensions
+        ? data.dimensions
+        : 'Standard artisan edition',
+    featured: Boolean(data.featured),
+    wishlistOnly: Boolean(data.wishlistOnly),
+    ...(typeof data.image === 'string' && data.image ? { image: data.image } : {}),
+    ...(typeof data.svgKey === 'string' && data.svgKey
+      ? { svgKey: data.svgKey as SvgArtKey }
+      : {}),
+  };
+}
+
+export async function listPublicCloudProducts(): Promise<Product[]> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'products'), where('wishlistOnly', '==', false), limit(100))
+    );
+    return snap.docs.map((d) => docToProduct(d.id, d.data() as Record<string, unknown>));
+  } catch {
+    return [];
+  }
+}
+
+export interface CloudUserRecord {
+  uid: string;
+  displayName: string;
+  email: string;
+  phone: string;
+  linkedAccountId: string;
+  defaultPaymentMethod: string;
+  vipLevel: string;
+  creditScore: number;
+  balance: number;
+  accountStatus: 'active' | 'frozen';
+  createdAt: string;
+}
+
+export interface CloudAddressRecord extends Address {
+  ownerId: string;
+  createdAt: string;
+}
+
+export async function adminListCloudUsers(): Promise<CloudUserRecord[]> {
+  const path = 'users';
+  try {
+    const snap = await getDocs(query(collection(db, 'users'), limit(200)));
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        uid: typeof data.uid === 'string' ? data.uid : d.id,
+        displayName:
+          typeof data.displayName === 'string' ? data.displayName : 'KalaKart Member',
+        email: typeof data.email === 'string' ? data.email : '',
+        phone: typeof data.phone === 'string' ? data.phone : '',
+        linkedAccountId: typeof data.linkedAccountId === 'string' ? data.linkedAccountId : '',
+        defaultPaymentMethod: resolvePaymentMethod(
+          typeof data.defaultPaymentMethod === 'string'
+            ? data.defaultPaymentMethod
+            : undefined
+        ),
+        vipLevel: resolveVipLevel(
+          typeof data.vipLevel === 'string' ? data.vipLevel : undefined
+        ),
+        creditScore:
+          typeof data.creditScore === 'number' && Number.isFinite(data.creditScore)
+            ? Math.max(0, Math.min(1000, Math.round(data.creditScore)))
+            : 100,
+        balance:
+          typeof data.balance === 'number' && Number.isFinite(data.balance)
+            ? Math.max(0, Math.round(data.balance * 100) / 100)
+            : 0,
+        accountStatus: data.accountStatus === 'frozen' ? 'frozen' : 'active',
+        createdAt: toIsoTimestamp(data.createdAt),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function adminListUserAddresses(uid: string): Promise<CloudAddressRecord[]> {
+  const safeUid = sanitizeDocId(uid);
+  const path = `users/${safeUid}/addresses`;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'users', safeUid, 'addresses'),
+        where('ownerId', '==', safeUid),
+        limit(50)
+      )
+    );
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        ownerId: safeUid,
+        label: typeof data.label === 'string' ? data.label : 'Home',
+        recipientName:
+          typeof data.recipientName === 'string' ? data.recipientName : 'Customer',
+        street: typeof data.street === 'string' ? data.street : '',
+        city: typeof data.city === 'string' ? data.city : '',
+        postalCode: typeof data.postalCode === 'string' ? data.postalCode : '',
+        phone: typeof data.phone === 'string' ? data.phone : '',
+        isDefault: Boolean(data.isDefault),
+        createdAt: toIsoTimestamp(data.createdAt),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function adminUpdateCloudUserProfile(
+  uid: string,
+  user: AdminUserRecord
+): Promise<void> {
+  const safeUid = sanitizeDocId(uid);
+  const path = `users/${safeUid}`;
+  const ref = doc(db, 'users', safeUid);
+  const profileProps = firebaseBlueprint.entities.UserCloudProfile.properties;
+
+  const displayName = boundText(user.name, profileProps.displayName.maxLength, 'KalaKart Member');
+  const email = boundText(user.email, profileProps.email.maxLength, '');
+  const phone = boundText(user.phone, profileProps.phone.maxLength, '');
+  const defaultPaymentMethod = resolvePaymentMethod(user.defaultPaymentMethod);
+  const vipLevel = resolveVipLevel(user.vipLevel);
+  const creditScore = Math.max(0, Math.min(1000, Math.round(Number(user.creditScore) || 0)));
+  const balance = Math.max(
+    0,
+    Math.min(10000000, Math.round((Number(user.balance) || 0) * 100) / 100)
+  );
+  const accountStatus: 'active' | 'frozen' =
+    user.accountStatus === 'frozen' ? 'frozen' : 'active';
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        uid: safeUid,
+        displayName,
+        email,
+        phone,
+        loginMethod: 'google',
+        linkedAccountId: boundText(user.id, profileProps.linkedAccountId.maxLength, ''),
+        defaultPaymentMethod,
+        vipLevel,
+        creditScore,
+        balance,
+        accountStatus,
+        lastLoginAt: serverTimestamp(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        displayName,
+        email,
+        phone,
+        defaultPaymentMethod,
+        vipLevel,
+        creditScore,
+        balance,
+        accountStatus,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function adminSyncProductToFirestore(product: Product): Promise<void> {
+  const safeId = sanitizeDocId(product.id);
+  const path = `products/${safeId}`;
+  const ref = doc(db, 'products', safeId);
+  const prodProps = firebaseBlueprint.entities.CatalogProduct.properties;
+
+  const price = Math.max(1, Math.round(Number(product.price) || 1));
+  const originalPrice =
+    typeof product.originalPrice === 'number' && product.originalPrice >= price
+      ? Math.round(product.originalPrice)
+      : undefined;
+  const discountLabel = boundText(product.discountLabel, prodProps.discountLabel.maxLength, '');
+  const description = boundText(product.description, prodProps.description.maxLength, '');
+  const materials = boundText(product.materials, prodProps.materials.maxLength, '');
+  const dimensions = boundText(product.dimensions, prodProps.dimensions.maxLength, '');
+  const image = boundText(product.image, prodProps.image.maxLength, '');
+  const svgKey = boundText(product.svgKey, prodProps.svgKey.maxLength, '');
+
+  const payload = {
+    code: boundText(product.code, prodProps.code.maxLength, safeId.toUpperCase()),
+    title: boundText(product.title, prodProps.title.maxLength, 'Handmade Product'),
+    category: boundText(product.category, prodProps.category.maxLength, 'Others'),
+    price,
+    ...(originalPrice !== undefined ? { originalPrice } : {}),
+    ...(discountLabel ? { discountLabel } : {}),
+    rating: Math.max(0, Math.min(5, Number(product.rating ?? 4.8))),
+    reviewCount: Math.max(0, Math.round(Number(product.reviewCount ?? 0))),
+    artisan: boundText(product.artisan, prodProps.artisan.maxLength, 'KalaKart Artisan Guild'),
+    origin: boundText(product.origin, prodProps.origin.maxLength, 'India'),
+    ...(description ? { description } : {}),
+    ...(materials ? { materials } : {}),
+    ...(dimensions ? { dimensions } : {}),
+    ...(image ? { image } : {}),
+    ...(svgKey ? { svgKey } : {}),
+    wishlistOnly: Boolean(product.wishlistOnly),
+    featured: Boolean(product.wishlistOnly ? false : product.featured),
+  };
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function adminListCloudProducts(): Promise<Product[]> {
+  const path = 'products';
+  try {
+    const snap = await getDocs(query(collection(db, 'products'), limit(200)));
+    return snap.docs.map((d) => docToProduct(d.id, d.data() as Record<string, unknown>));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function adminSaveTrackingPhotoToFirestore(
+  photo: TrackingPointPhoto,
+  firebaseOwnerUid?: string | null
+): Promise<void> {
+  const safeId = sanitizeDocId(photo.id);
+  const path = `trackingPhotos/${safeId}`;
+  const ref = doc(db, 'trackingPhotos', safeId);
+  const tpProps = firebaseBlueprint.entities.TrackingPhotoRecord.properties;
+
+  const ownerOrUserId = sanitizeDocId(firebaseOwnerUid || photo.userId);
+  const payload = {
+    addressId: sanitizeDocId(photo.addressId),
+    userId: ownerOrUserId,
+    trackingCode: boundText(photo.trackingCode, tpProps.trackingCode.maxLength, safeId),
+    checkpointStage: boundText(
+      photo.checkpointStage,
+      tpProps.checkpointStage.maxLength,
+      'Out for Delivery'
+    ),
+    companyOrigin: boundText(
+      photo.companyOrigin,
+      tpProps.companyOrigin.maxLength,
+      'Company Storage (Jaipur)'
+    ),
+    hubLocation: boundText(
+      photo.hubLocation,
+      tpProps.hubLocation.maxLength,
+      'Company Storage -> Delivery Address'
+    ),
+    courierName: boundText(
+      photo.courierName,
+      tpProps.courierName.maxLength,
+      'Company Storage Dispatch'
+    ),
+    productTitle: boundText(
+      photo.productTitle,
+      tpProps.productTitle.maxLength,
+      'Handmade Order'
+    ),
+    photoUrl: boundText(photo.photoUrl, tpProps.photoUrl.maxLength, `/uploads/track-map-${safeId}.svg`),
+    recipientName: boundText(photo.recipientName, tpProps.recipientName.maxLength, 'Customer'),
+    recipientPhone: boundText(photo.recipientPhone, tpProps.recipientPhone.maxLength, ''),
+    street: boundText(photo.street, tpProps.street.maxLength, 'Address'),
+    city: boundText(photo.city, tpProps.city.maxLength, 'India'),
+    postalCode: boundText(photo.postalCode, tpProps.postalCode.maxLength, '000000'),
+    capturedAt: boundText(
+      photo.capturedAt,
+      tpProps.capturedAt.maxLength,
+      new Date().toISOString()
+    ),
+  };
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        checkpointStage: payload.checkpointStage,
+        hubLocation: payload.hubLocation,
+        trackingCode: payload.trackingCode,
+        photoUrl: payload.photoUrl,
+        capturedAt: payload.capturedAt,
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function adminListTrackingPhotosFromFirestore(): Promise<TrackingPointPhoto[]> {
+  const path = 'trackingPhotos';
+  try {
+    const snap = await getDocs(query(collection(db, 'trackingPhotos'), limit(100)));
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        addressId: typeof data.addressId === 'string' ? data.addressId : '',
+        userId: typeof data.userId === 'string' ? data.userId : '',
+        trackingCode: typeof data.trackingCode === 'string' ? data.trackingCode : '',
+        checkpointStage:
+          typeof data.checkpointStage === 'string' ? data.checkpointStage : 'Out for Delivery',
+        companyOrigin:
+          typeof data.companyOrigin === 'string'
+            ? data.companyOrigin
+            : 'Company Storage (Jaipur)',
+        hubLocation: typeof data.hubLocation === 'string' ? data.hubLocation : '',
+        courierName:
+          typeof data.courierName === 'string'
+            ? data.courierName
+            : 'Company Storage Dispatch',
+        productTitle: typeof data.productTitle === 'string' ? data.productTitle : '',
+        photoUrl: typeof data.photoUrl === 'string' ? data.photoUrl : '',
+        capturedAt:
+          typeof data.capturedAt === 'string'
+            ? data.capturedAt
+            : toIsoTimestamp(data.createdAt),
+        recipientName: typeof data.recipientName === 'string' ? data.recipientName : 'Customer',
+        recipientPhone: typeof data.recipientPhone === 'string' ? data.recipientPhone : '',
+        street: typeof data.street === 'string' ? data.street : '',
+        city: typeof data.city === 'string' ? data.city : '',
+        postalCode: typeof data.postalCode === 'string' ? data.postalCode : '',
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
 }

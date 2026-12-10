@@ -2,14 +2,17 @@ import { useEffect, useState } from 'react';
 import {
   Camera,
   Check,
+  Cloud,
   Download,
   Edit3,
   Lock,
   LogOut,
+  Mail,
   MapPin,
   Minus,
   Package,
   Plus,
+  RefreshCw,
   Search,
   Shield,
   Upload,
@@ -17,7 +20,16 @@ import {
   X,
 } from 'lucide-react';
 import { api, setAdminToken } from '../lib/api';
-import { CATEGORIES, type CategoryId, type Product } from '../shared/catalog';
+import {
+  adminListCloudProducts,
+  adminListCloudUsers,
+  adminListTrackingPhotosFromFirestore,
+  adminListUserAddresses,
+  adminSaveTrackingPhotoToFirestore,
+  adminSyncProductToFirestore,
+  adminUpdateCloudUserProfile,
+} from '../lib/firestoreSync';
+import { CATEGORIES, PRODUCTS, type CategoryId, type Product } from '../shared/catalog';
 import { formatIndianPhoneDisplay } from '../shared/phone';
 import type {
   AdminAddressRecord,
@@ -27,6 +39,9 @@ import type {
   TrackingPointPhoto,
 } from '../types';
 import { ProductMedia } from './ArtisanalArtwork';
+import { useFirebase } from './FirebaseProvider';
+
+const ADMIN_GOOGLE_EMAIL = 'longliza199@gmail.com';
 
 type AdminTab = 'users' | 'products' | 'addresses' | 'staff';
 
@@ -133,11 +148,21 @@ export function AdminView({
   const [authError, setAuthError] = useState<string | null>(null);
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
+  const { firebaseUser, signInWithGoogle, signOutFirebase } = useFirebase();
+  const isCloudAdminConnected = Boolean(
+    firebaseUser &&
+      firebaseUser.emailVerified &&
+      firebaseUser.email?.toLowerCase() === ADMIN_GOOGLE_EMAIL
+  );
+
   const [adminRole, setAdminRole] = useState<AdminRole>('admin');
   const [staffAllowSensitive, setStaffAllowSensitive] = useState(true);
   const [activeTab, setActiveTab] = useState<AdminTab>('users');
   const [notice, setNotice] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [cloudSyncedOnce, setCloudSyncedOnce] = useState(false);
+  const [cloudSummary, setCloudSummary] = useState<string | null>(null);
 
   // Staff Access settings (Full Admin only)
   const [staffConfig, setStaffConfig] = useState<StaffAccessConfig>({
@@ -152,6 +177,7 @@ export function AdminView({
 
   // User Management state
   const [userSearch, setUserSearch] = useState('');
+  const [userSearchBy, setUserSearchBy] = useState<'all' | 'email' | 'phone' | 'name'>('all');
   const [users, setUsers] = useState<AdminUserRecord[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
   const [editingUser, setEditingUser] = useState<AdminUserRecord | null>(null);
@@ -195,6 +221,7 @@ export function AdminView({
 
   // Address Search & Tracking Photo state
   const [addressSearch, setAddressSearch] = useState('');
+  const [addressSearchBy, setAddressSearchBy] = useState<'all' | 'email' | 'phone' | 'name'>('all');
   const [addresses, setAddresses] = useState<AdminAddressRecord[]>([]);
   const [addressesLoading, setAddressesLoading] = useState(false);
   const [trackingPhotos, setTrackingPhotos] = useState<TrackingPointPhoto[]>([]);
@@ -228,11 +255,11 @@ export function AdminView({
     };
   }, [hasAdminSession]);
 
-  async function loadUsers(query = userSearch) {
+  async function loadUsers(query = userSearch, searchBy = userSearchBy) {
     setUsersLoading(true);
     setErrorBanner(null);
     try {
-      const res = await api.adminGetUsers(query);
+      const res = await api.adminGetUsers(query, searchBy);
       setUsers(res.users);
       if (res.role) {
         setAdminRole(res.role);
@@ -325,12 +352,12 @@ export function AdminView({
     }
   }
 
-  async function loadAddressesAndPhotos(query = addressSearch) {
+  async function loadAddressesAndPhotos(query = addressSearch, searchBy = addressSearchBy) {
     setAddressesLoading(true);
     setErrorBanner(null);
     try {
       const [addrRes, photoRes] = await Promise.all([
-        api.adminGetAddresses(query),
+        api.adminGetAddresses(query, searchBy),
         api.adminGetTrackingPhotos(),
       ]);
       setAddresses(addrRes.addresses);
@@ -345,6 +372,123 @@ export function AdminView({
     }
   }
 
+  async function syncWithFirebaseCloud(quiet = false) {
+    if (!isCloudAdminConnected) return;
+    setCloudSyncing(true);
+    if (!quiet) {
+      setErrorBanner(null);
+      setNotice(null);
+    }
+    try {
+      const [cloudUsers, cloudProducts, cloudPhotos] = await Promise.all([
+        adminListCloudUsers(),
+        adminListCloudProducts(),
+        adminListTrackingPhotosFromFirestore(),
+      ]);
+
+      const addressBatches = await Promise.all(
+        cloudUsers.map((u) => adminListUserAddresses(u.uid).catch(() => []))
+      );
+      const cloudAddresses = addressBatches.flat();
+
+      const restoreRes = await api.adminRestoreCloud({
+        users: cloudUsers,
+        addresses: cloudAddresses,
+        products: cloudProducts,
+        trackingPhotos: cloudPhotos,
+      });
+
+      const [localUsersRes, localProductsRes, localPhotosRes] = await Promise.all([
+        api.adminGetUsers(''),
+        api.adminGetProducts(),
+        api.adminGetTrackingPhotos(),
+      ]);
+
+      const cloudProductCodes = new Set(cloudProducts.map((p) => p.code.toUpperCase()));
+      const staticProductCodes = new Set(PRODUCTS.map((p) => p.code.toUpperCase()));
+      for (const localProd of localProductsRes.products) {
+        const upperCode = localProd.code.toUpperCase();
+        if (!staticProductCodes.has(upperCode) && !cloudProductCodes.has(upperCode)) {
+          await adminSyncProductToFirestore(localProd).catch(() => {});
+        }
+      }
+
+      const localUserFirebaseUidMap = new Map(
+        localUsersRes.users
+          .filter((u) => u.firebaseUid)
+          .map((u) => [u.id, u.firebaseUid as string])
+      );
+      const cloudPhotoIds = new Set(cloudPhotos.map((tp) => tp.id));
+      for (const localPhoto of localPhotosRes.photos) {
+        if (!cloudPhotoIds.has(localPhoto.id)) {
+          await adminSaveTrackingPhotoToFirestore(
+            localPhoto,
+            localUserFirebaseUidMap.get(localPhoto.userId)
+          ).catch(() => {});
+        }
+      }
+
+      await Promise.all([
+        loadUsers(userSearch, userSearchBy),
+        loadProducts(),
+        loadAddressesAndPhotos(addressSearch, addressSearchBy),
+        onCatalogUpdated(),
+      ]);
+
+      const totalRestored =
+        restoreRes.restoredUsers +
+        restoreRes.restoredAddresses +
+        restoreRes.restoredProducts +
+        restoreRes.restoredPhotos;
+      const summaryText =
+        totalRestored > 0
+          ? `Restored ${restoreRes.restoredUsers} users, ${restoreRes.restoredAddresses} addresses, ${restoreRes.restoredProducts} products, and ${restoreRes.restoredPhotos} route maps from Cloud Firestore.`
+          : `Cloud synced (${cloudUsers.length} users, ${cloudProducts.length} products, ${cloudPhotos.length} route maps).`;
+      setCloudSummary(summaryText);
+      if (!quiet || totalRestored > 0) {
+        setNotice(summaryText);
+      }
+    } catch (err) {
+      if (!quiet) {
+        setErrorBanner(
+          err instanceof Error ? err.message : 'Could not sync with Cloud Firestore.'
+        );
+      }
+    } finally {
+      setCloudSyncing(false);
+    }
+  }
+
+  async function handleConnectCloudAdmin() {
+    setErrorBanner(null);
+    setNotice(null);
+    try {
+      const fbUser = await signInWithGoogle();
+      if (!fbUser) return;
+      if (fbUser.email?.toLowerCase() !== ADMIN_GOOGLE_EMAIL) {
+        await signOutFirebase().catch(() => {});
+        setErrorBanner(
+          `Please sign in with the authorized admin Google account (${ADMIN_GOOGLE_EMAIL}) to access Cloud Firestore records.`
+        );
+        return;
+      }
+      setCloudSyncedOnce(true);
+      await syncWithFirebaseCloud(false);
+    } catch (err) {
+      setErrorBanner(
+        err instanceof Error ? err.message : 'Google Firebase connection failed.'
+      );
+    }
+  }
+
+  useEffect(() => {
+    if (!hasAdminSession || adminRole !== 'admin' || !isCloudAdminConnected || cloudSyncedOnce) {
+      return;
+    }
+    setCloudSyncedOnce(true);
+    void syncWithFirebaseCloud(true);
+  }, [hasAdminSession, adminRole, isCloudAdminConnected, cloudSyncedOnce]);
+
   useEffect(() => {
     if (!hasAdminSession) return;
     if (adminRole === 'staff' && activeTab !== 'users') {
@@ -352,11 +496,11 @@ export function AdminView({
       return;
     }
     if (activeTab === 'users') {
-      loadUsers(userSearch);
+      loadUsers(userSearch, userSearchBy);
     } else if (activeTab === 'products') {
       loadProducts();
     } else if (activeTab === 'addresses') {
-      loadAddressesAndPhotos(addressSearch);
+      loadAddressesAndPhotos(addressSearch, addressSearchBy);
     } else if (activeTab === 'staff') {
       loadStaffConfig();
     }
@@ -366,10 +510,10 @@ export function AdminView({
     if (!hasAdminSession || adminRole !== 'admin' || activeTab !== 'addresses') return;
     if (!addressSearch.trim()) return;
     const timer = window.setTimeout(() => {
-      void loadAddressesAndPhotos(addressSearch);
+      void loadAddressesAndPhotos(addressSearch, addressSearchBy);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [addressSearch, hasAdminSession, activeTab, adminRole]);
+  }, [addressSearch, addressSearchBy, hasAdminSession, activeTab, adminRole]);
 
   async function handleAdminSetupOrLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -454,6 +598,7 @@ export function AdminView({
     try {
       const res = await api.adminUpdateUser(editingUser.id, {
         name: userForm.name,
+        email: userForm.email.trim().toLowerCase(),
         phone: userForm.phone,
         vipLevel: userForm.vipLevel,
         creditScore: parseInt(userForm.creditScore, 10),
@@ -470,6 +615,9 @@ export function AdminView({
       setEditingUser(res.user);
       setUserForm((prev) => ({
         ...prev,
+        name: res.user.name,
+        email: res.user.email,
+        phone: res.user.phone,
         vipLevel: res.user.vipLevel,
         creditScore: String(res.user.creditScore),
         accountStatus: res.user.accountStatus === 'frozen' ? 'frozen' : 'active',
@@ -487,6 +635,9 @@ export function AdminView({
         // BroadcastChannel unavailable in older contexts
       }
       await onCurrentUserMayHaveChanged();
+      if (isCloudAdminConnected && res.user.firebaseUid) {
+        await adminUpdateCloudUserProfile(res.user.firebaseUid, res.user).catch(() => {});
+      }
       setNotice(`Updated user ${res.user.name}.`);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Could not update user.');
@@ -612,16 +763,22 @@ export function AdminView({
     };
 
     try {
+      let savedProduct: Product | null = null;
       if (productEditorMode === 'add') {
         const res = await api.adminCreateProduct(payload);
+        savedProduct = res.product;
         setProducts((prev) => [...prev, res.product]);
         setNotice(`Added product ${res.product.code} — ${res.product.title}.`);
       } else if (productEditorMode === 'edit' && editingProductId) {
         const res = await api.adminUpdateProduct(editingProductId, payload);
+        savedProduct = res.product;
         setProducts((prev) =>
           prev.map((item) => (item.id === res.product.id ? res.product : item))
         );
         setNotice(`Updated product ${res.product.code} — ${res.product.title}.`);
+      }
+      if (savedProduct && isCloudAdminConnected) {
+        await adminSyncProductToFirestore(savedProduct).catch(() => {});
       }
       setProductEditorMode('closed');
       setEditingProductId(null);
@@ -661,6 +818,10 @@ export function AdminView({
       });
       setLatestGeneratedPhoto(res.photo);
       setTrackingPhotos((prev) => [res.photo, ...prev]);
+      if (isCloudAdminConnected) {
+        const matchedUid = users.find((u) => u.id === res.photo.userId)?.firebaseUid;
+        await adminSaveTrackingPhotoToFirestore(res.photo, matchedUid).catch(() => {});
+      }
       setNotice(
         `Generated navigation route map photo for ${res.photo.recipientName} (${res.photo.trackingCode}).`
       );
@@ -831,6 +992,58 @@ export function AdminView({
         </button>
       </div>
 
+      {/* Cloud Firestore Connection & Permanent Storage Sync (Full Admin Only) */}
+      {adminRole === 'admin' && (
+        <div className="bg-white rounded-2xl border border-[#E7DACB] px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
+            <div
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                isCloudAdminConnected
+                  ? 'bg-[#ECFDF5] text-[#065F46]'
+                  : 'bg-[#FAF4EC] text-[#6B1A1E]'
+              }`}
+            >
+              <Cloud className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-semibold text-[#1F1614] truncate">
+                {isCloudAdminConnected
+                  ? `Cloud Firestore Connected (${firebaseUser?.email})`
+                  : 'Cloud Firestore Permanent Storage'}
+              </p>
+              <p className="text-[11px] sm:text-xs text-[#76615A]">
+                {isCloudAdminConnected
+                  ? cloudSummary ??
+                    'Permanent users, addresses, products, and tracking maps sync automatically across server restarts.'
+                  : `Connect ${ADMIN_GOOGLE_EMAIL} to restore and permanently back up users, products, and maps in Cloud Firestore.`}
+              </p>
+            </div>
+          </div>
+
+          {isCloudAdminConnected ? (
+            <button
+              type="button"
+              disabled={cloudSyncing}
+              onClick={() => void syncWithFirebaseCloud(false)}
+              className="min-h-[40px] px-4 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 self-start sm:self-auto transition-colors"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${cloudSyncing ? 'animate-spin' : ''}`} />
+              <span>{cloudSyncing ? 'Syncing Cloud...' : 'Sync & Restore Cloud'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={cloudSyncing}
+              onClick={handleConnectCloudAdmin}
+              className="min-h-[40px] px-4 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 self-start sm:self-auto transition-colors"
+            >
+              <Cloud className="w-3.5 h-3.5" />
+              <span>Connect Firebase Cloud</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Segmented Navigation Tabs */}
       <div className="flex flex-wrap items-center gap-2 p-1.5 bg-[#EFE4D6] rounded-2xl w-full sm:w-fit">
         <button
@@ -939,17 +1152,46 @@ export function AdminView({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                loadUsers(userSearch);
+                loadUsers(userSearch, userSearchBy);
               }}
               className="flex flex-col sm:flex-row gap-2"
             >
+              <select
+                aria-label="Search user field"
+                value={userSearchBy}
+                onChange={(e) => {
+                  const nextField = e.target.value as 'all' | 'email' | 'phone' | 'name';
+                  setUserSearchBy(nextField);
+                  void loadUsers(userSearch, nextField);
+                }}
+                className="min-h-[44px] px-3.5 rounded-xl bg-white border border-[#E7DACB] text-xs sm:text-sm font-medium text-[#4B3934]"
+              >
+                <option value="all">All Fields</option>
+                <option value="email">Email Address</option>
+                <option value="phone">Phone Number</option>
+                <option value="name">Name</option>
+              </select>
               <div className="relative flex-1">
                 <Search className="w-4 h-4 text-[#76615A] absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="search"
                   value={userSearch}
-                  onChange={(e) => setUserSearch(e.target.value)}
-                  placeholder="Search users by name, phone, VIP, or status..."
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setUserSearch(next);
+                    if (!next.trim()) {
+                      void loadUsers('', userSearchBy);
+                    }
+                  }}
+                  placeholder={
+                    userSearchBy === 'email'
+                      ? 'Search by email address (e.g., user@gmail.com)...'
+                      : userSearchBy === 'phone'
+                        ? 'Search by phone number (e.g., 9876543210)...'
+                        : userSearchBy === 'name'
+                          ? 'Search by user name...'
+                          : 'Search users by email, name, phone, VIP, or status...'
+                  }
                   className="w-full min-h-[44px] pl-10 pr-4 rounded-xl bg-white border border-[#E7DACB] text-sm"
                 />
               </div>
@@ -987,8 +1229,14 @@ export function AdminView({
                               <p className="font-semibold text-sm text-[#1F1614] truncate">
                                 {u.name}
                               </p>
+                              {u.email && (
+                                <p className="text-xs text-[#6B1A1E] flex items-center gap-1 mt-0.5 truncate">
+                                  <Mail className="w-3 h-3 shrink-0" />
+                                  <span className="truncate">{u.email}</span>
+                                </p>
+                              )}
                               <p className="text-xs text-[#5A423B] mt-0.5">
-                                {u.phone ? formatIndianPhoneDisplay(u.phone) : '—'}
+                                {u.phone ? formatIndianPhoneDisplay(u.phone) : 'No phone'}
                               </p>
                             </div>
                             <button
@@ -1029,7 +1277,7 @@ export function AdminView({
                       <thead>
                         <tr className="border-b border-[#EFE4D6] bg-[#FAF4EC] text-xs font-semibold text-[#5A423B]">
                           <th className="py-3 px-4">User</th>
-                          <th className="py-3 px-4">Phone</th>
+                          <th className="py-3 px-4">Contact</th>
                           <th className="py-3 px-4">VIP</th>
                           <th className="py-3 px-4">Status</th>
                           <th className="py-3 px-4 text-right">Credit</th>
@@ -1052,8 +1300,15 @@ export function AdminView({
                                   Orders: {u.orderCount} · Addresses: {u.addressCount}
                                 </p>
                               </td>
-                              <td className="py-3 px-4 text-xs text-[#4B3934] whitespace-nowrap">
-                                {u.phone ? formatIndianPhoneDisplay(u.phone) : '—'}
+                              <td className="py-3 px-4 text-xs text-[#4B3934]">
+                                {u.email && (
+                                  <p className="font-medium text-[#6B1A1E] truncate max-w-[200px]">
+                                    {u.email}
+                                  </p>
+                                )}
+                                <p className="whitespace-nowrap text-[#5A423B]">
+                                  {u.phone ? formatIndianPhoneDisplay(u.phone) : u.email ? 'No phone' : '—'}
+                                </p>
                               </td>
                               <td className="py-3 px-4 text-xs font-semibold text-[#6B1A1E] whitespace-nowrap">
                                 {u.vipLevel}
@@ -1151,11 +1406,11 @@ export function AdminView({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-[#5A423B] mb-1">
-                      India Phone Number
+                      India Phone Number{!editingUser.phone ? ' (Optional)' : ''}
                     </label>
                     <input
                       type="tel"
-                      required
+                      required={Boolean(editingUser.phone || userForm.phone.trim())}
                       value={userForm.phone}
                       onChange={(e) =>
                         setUserForm((prev) => ({ ...prev, phone: e.target.value }))
@@ -1164,6 +1419,21 @@ export function AdminView({
                       className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm tabular-nums"
                     />
                   </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#5A423B] mb-1">
+                    Email Address
+                  </label>
+                  <input
+                    type="email"
+                    value={userForm.email}
+                    onChange={(e) =>
+                      setUserForm((prev) => ({ ...prev, email: e.target.value }))
+                    }
+                    placeholder="user@gmail.com"
+                    className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                  />
                 </div>
 
                 <div className="grid sm:grid-cols-2 gap-3">
@@ -1771,7 +2041,7 @@ export function AdminView({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                loadAddressesAndPhotos(addressSearch);
+                loadAddressesAndPhotos(addressSearch, addressSearchBy);
               }}
               className="bg-white rounded-2xl border border-[#E7DACB] p-4 space-y-2.5"
             >
@@ -1779,9 +2049,24 @@ export function AdminView({
                 htmlFor="admin-address-phone-search"
                 className="block text-xs font-semibold text-[#5A423B]"
               >
-                Search User Phone Number
+                Search User Email Address or Phone Number
               </label>
               <div className="flex flex-col sm:flex-row gap-2">
+                <select
+                  aria-label="Search address field"
+                  value={addressSearchBy}
+                  onChange={(e) => {
+                    const nextField = e.target.value as 'all' | 'email' | 'phone' | 'name';
+                    setAddressSearchBy(nextField);
+                    void loadAddressesAndPhotos(addressSearch, nextField);
+                  }}
+                  className="min-h-[44px] px-3 rounded-xl bg-[#FCF9F5] border border-[#DFD0C0] text-xs sm:text-sm font-medium text-[#4B3934]"
+                >
+                  <option value="all">All Fields</option>
+                  <option value="email">Email Address</option>
+                  <option value="phone">Phone Number</option>
+                  <option value="name">Name</option>
+                </select>
                 <div className="relative flex-1">
                   <Search className="w-4 h-4 text-[#76615A] absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
@@ -1792,10 +2077,18 @@ export function AdminView({
                       const next = e.target.value;
                       setAddressSearch(next);
                       if (!next.trim()) {
-                        void loadAddressesAndPhotos('');
+                        void loadAddressesAndPhotos('', addressSearchBy);
                       }
                     }}
-                    placeholder="Enter user phone number (e.g., 9876543210), name, or PIN..."
+                    placeholder={
+                      addressSearchBy === 'email'
+                        ? 'Enter user email address (e.g., user@gmail.com)...'
+                        : addressSearchBy === 'phone'
+                          ? 'Enter user phone number (e.g., 9876543210)...'
+                          : addressSearchBy === 'name'
+                            ? 'Enter account or recipient name...'
+                            : 'Enter email, phone number, name, or PIN...'
+                    }
                     className="w-full min-h-[44px] pl-10 pr-4 rounded-xl bg-[#FCF9F5] border border-[#DFD0C0] text-sm"
                   />
                 </div>
@@ -1833,6 +2126,12 @@ export function AdminView({
                             Account: <span className="font-semibold text-[#1F1614]">{addr.userName}</span>{' '}
                             {addr.userPhone ? `(${formatIndianPhoneDisplay(addr.userPhone)})` : ''}
                           </p>
+                          {addr.userEmail && (
+                            <p className="text-xs text-[#6B1A1E] flex items-center gap-1 truncate">
+                              <Mail className="w-3 h-3 shrink-0" />
+                              <span className="truncate">{addr.userEmail}</span>
+                            </p>
+                          )}
                           <p className="text-sm font-bold text-[#1F1614]">
                             {addr.recipientName} · {addr.label}
                           </p>

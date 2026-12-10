@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { Eye, EyeOff, KeyRound, Lock, Phone, User as UserIcon } from 'lucide-react';
 import { api, setAuthToken } from '../lib/api';
+import { syncUserProfileToFirestore } from '../lib/firestoreSync';
 import { extractIndianMobileDigits, normalizeIndianPhone } from '../shared/phone';
 import type { User } from '../types';
 import { KalaKartLotusLogo } from './ArtisanalArtwork';
+import { useFirebase } from './FirebaseProvider';
 
-const DEFAULT_INVITATION_CODE = '91168IN';
+const REQUIRED_INVITATION_CODE = 'INF541';
 
 interface AuthPanelProps {
   initialMode?: 'login' | 'register';
@@ -22,22 +24,92 @@ export function AuthPanel({
   onSuccess,
   onCancel,
 }: AuthPanelProps) {
+  const { signInWithGoogle } = useFirebase();
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
   const [name, setName] = useState('');
   const [phoneDigits, setPhoneDigits] = useState('');
   const [password, setPassword] = useState('');
-  const [invitationCode, setInvitationCode] = useState(DEFAULT_INVITATION_CODE);
+  const [invitationCode, setInvitationCode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [infoNotice, setInfoNotice] = useState<string | null>(null);
 
   function handlePhoneChange(rawValue: string) {
     setPhoneDigits(extractIndianMobileDigits(rawValue));
   }
 
+  async function handleGoogleAuth() {
+    setError(null);
+    setInfoNotice(null);
+
+    const trimmedInvitationCode = invitationCode.trim();
+    if (mode === 'register' && trimmedInvitationCode !== REQUIRED_INVITATION_CODE) {
+      setError('Invalid invitation code. Please enter a valid invitation code to register.');
+      return;
+    }
+
+    const rawPhone = extractIndianMobileDigits(phoneDigits);
+    const optionalPhone = rawPhone ? normalizeIndianPhone(rawPhone) : null;
+    if (rawPhone && !optionalPhone) {
+      setError(
+        'Optional mobile number must be a valid 10-digit Indian number (starting with 6, 7, 8, or 9).'
+      );
+      return;
+    }
+
+    setGoogleLoading(true);
+    try {
+      const fbUser = await signInWithGoogle();
+      if (!fbUser) {
+        return;
+      }
+      if (!fbUser.emailVerified) {
+        setError('Your Google account email must be verified to continue.');
+        return;
+      }
+
+      const idToken = await fbUser.getIdToken();
+      const response = await api.loginWithFirebase({
+        idToken,
+        mode,
+        ...(mode === 'register' ? { invitationCode: trimmedInvitationCode } : {}),
+        ...(optionalPhone ? { phone: optionalPhone } : {}),
+      });
+
+      const resolvedUser: User = {
+        ...response.user,
+        email: response.user.email || fbUser.email || '',
+      };
+
+      setAuthToken(response.token);
+      await syncUserProfileToFirestore(fbUser.uid, resolvedUser, {
+        loginMethod: 'google',
+        invitationCode: mode === 'register' ? trimmedInvitationCode : undefined,
+        email: resolvedUser.email,
+      }).catch(() => {});
+
+      await onSuccess(resolvedUser, response.token);
+    } catch (err) {
+      const status = (err as Error & { status?: number })?.status;
+      if (status === 404 && mode === 'login') {
+        setMode('register');
+        setInfoNotice(
+          'New Google account detected. Please enter your invitation code below and click Register with Google to create your account.'
+        );
+      } else {
+        setError(err instanceof Error ? err.message : 'Google sign-in failed.');
+      }
+    } finally {
+      setGoogleLoading(false);
+    }
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setInfoNotice(null);
 
     const trimmedName = name.trim();
     if (mode === 'register' && (trimmedName.length < 2 || trimmedName.length > 80)) {
@@ -59,7 +131,7 @@ export function AuthPanel({
     }
 
     const trimmedInvitationCode = invitationCode.trim();
-    if (mode === 'register' && trimmedInvitationCode !== DEFAULT_INVITATION_CODE) {
+    if (mode === 'register' && trimmedInvitationCode !== REQUIRED_INVITATION_CODE) {
       setError('Invalid invitation code. Please enter a valid invitation code to register.');
       return;
     }
@@ -100,8 +172,8 @@ export function AuthPanel({
         <p className="text-xs sm:text-sm text-[#76615A] mt-1">
           {subtitle ??
             (mode === 'login'
-              ? 'Sign in with your Indian mobile number and password.'
-              : 'Register with your +91 mobile number and password.')}
+              ? 'Sign in with Google Cloud Sync or your +91 mobile number.'
+              : 'Register with Google Cloud Sync or your +91 mobile number.')}
         </p>
       </div>
 
@@ -112,6 +184,7 @@ export function AuthPanel({
           onClick={() => {
             setMode('login');
             setError(null);
+            setInfoNotice(null);
           }}
           className={`min-h-[42px] rounded-lg text-sm font-semibold transition-colors whitespace-nowrap ${
             mode === 'login'
@@ -126,9 +199,7 @@ export function AuthPanel({
           onClick={() => {
             setMode('register');
             setError(null);
-            if (!invitationCode.trim()) {
-              setInvitationCode(DEFAULT_INVITATION_CODE);
-            }
+            setInfoNotice(null);
           }}
           className={`min-h-[42px] rounded-lg text-sm font-semibold transition-colors whitespace-nowrap ${
             mode === 'register'
@@ -140,6 +211,15 @@ export function AuthPanel({
         </button>
       </div>
 
+      {infoNotice && (
+        <div
+          role="status"
+          className="mb-4 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] px-4 py-3 text-xs sm:text-sm text-[#92400E] leading-relaxed"
+        >
+          {infoNotice}
+        </div>
+      )}
+
       {error && (
         <div
           role="alert"
@@ -148,6 +228,54 @@ export function AuthPanel({
           {error}
         </div>
       )}
+
+      {/* Firebase Google Authentication for Permanent Cloud Persistence */}
+      <div className="space-y-3 mb-5">
+        <button
+          type="button"
+          onClick={handleGoogleAuth}
+          disabled={googleLoading || loading}
+          className="w-full min-h-[46px] px-4 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] hover:bg-[#F5ECE2] disabled:opacity-60 text-sm font-semibold text-[#1F1614] flex items-center justify-center gap-2.5 transition-colors whitespace-nowrap"
+        >
+          <svg
+            className="w-4 h-4 shrink-0"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+          >
+            <path
+              fill="#EA4335"
+              d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.9 1.5l2.7-2.6C16.9 3.3 14.7 2.4 12 2.4 6.7 2.4 2.4 6.7 2.4 12s4.3 9.6 9.6 9.6c5.5 0 9.2-3.9 9.2-9.4 0-.6-.1-1.1-.2-1.6H12z"
+            />
+            <path
+              fill="#34A853"
+              d="M3.5 7.4l3.2 2.3C7.6 7.5 9.6 6 12 6c1.9 0 3.1.8 3.9 1.5l2.7-2.6C16.9 3.3 14.7 2.4 12 2.4 8.3 2.4 5.1 4.5 3.5 7.4z"
+            />
+            <path
+              fill="#FBBC05"
+              d="M12 21.6c2.6 0 4.9-.9 6.5-2.4l-3-2.5c-.8.6-1.9 1-3.5 1-3.2 0-5.4-2.1-6-5l-3.3 2.5C4.3 18.8 7.9 21.6 12 21.6z"
+            />
+            <path
+              fill="#4285F4"
+              d="M21.2 12.2c0-.6-.1-1.1-.2-1.6H12v3.9h5.5c-.3 1.4-1.1 2.4-2 3.1l3 2.5c1.8-1.6 2.7-4.1 2.7-7.9z"
+            />
+          </svg>
+          <span>
+            {googleLoading
+              ? 'Connecting Google...'
+              : mode === 'register'
+                ? 'Register with Google'
+                : 'Continue with Google'}
+          </span>
+        </button>
+
+        <div className="relative flex items-center py-1">
+          <div className="flex-1 border-t border-[#EAE0D5]" />
+          <span className="px-3 text-[11px] font-medium text-[#8C746C] uppercase tracking-wider">
+            or use mobile number
+          </span>
+          <div className="flex-1 border-t border-[#EAE0D5]" />
+        </div>
+      </div>
 
       <form onSubmit={handleSubmit} className="space-y-4">
         {mode === 'register' && (
@@ -255,7 +383,7 @@ export function AuthPanel({
                 maxLength={32}
                 value={invitationCode}
                 onChange={(e) => setInvitationCode(e.target.value)}
-                placeholder={DEFAULT_INVITATION_CODE}
+                placeholder="Enter invitation code"
                 className="w-full min-h-[46px] pl-10 pr-4 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm sm:text-base text-[#1F1614] tracking-wide focus:outline-none focus:ring-2 focus:ring-[#6B1A1E]/25 focus:border-[#6B1A1E]"
               />
             </div>
@@ -267,7 +395,7 @@ export function AuthPanel({
 
         <button
           type="submit"
-          disabled={loading}
+          disabled={loading || googleLoading}
           className="w-full min-h-[48px] rounded-xl bg-[#6B1A1E] hover:bg-[#541216] disabled:opacity-60 text-white font-semibold text-sm transition-colors flex items-center justify-center"
         >
           {loading

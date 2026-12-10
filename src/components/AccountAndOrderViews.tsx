@@ -9,6 +9,7 @@ import {
   HelpCircle,
   Info,
   LogOut,
+  Mail,
   MapPin,
   Package,
   Phone,
@@ -267,17 +268,25 @@ export function ProfileView({
     setProfileMessage(null);
     setProfileError(null);
 
-    const normalizedPhone = normalizeIndianPhone(editPhoneDigits);
-    if (!normalizedPhone) {
-      setProfileError(
-        'Please enter a valid 10-digit Indian mobile number (starting with 6, 7, 8, or 9).'
-      );
-      return;
+    const trimmedDigits = editPhoneDigits.trim();
+    let normalizedPhone: string | undefined;
+    if (trimmedDigits || user?.phone) {
+      const parsed = normalizeIndianPhone(trimmedDigits);
+      if (!parsed) {
+        setProfileError(
+          'Please enter a valid 10-digit Indian mobile number (starting with 6, 7, 8, or 9).'
+        );
+        return;
+      }
+      normalizedPhone = parsed;
     }
 
     setSavingProfile(true);
     try {
-      await onUpdateProfile({ name: editName, phone: normalizedPhone });
+      await onUpdateProfile({
+        name: editName,
+        ...(normalizedPhone ? { phone: normalizedPhone } : {}),
+      });
       setProfileMessage('Profile updated.');
     } catch (err) {
       setProfileError(err instanceof Error ? err.message : 'Failed to update profile.');
@@ -356,6 +365,12 @@ export function ProfileView({
                 <h2 className="font-display text-2xl sm:text-3xl font-bold text-white truncate leading-tight">
                   {user.name}
                 </h2>
+                {user.email && (
+                  <div className="flex items-center gap-1.5 text-xs sm:text-sm text-[#F7E8D8]">
+                    <Mail className="w-3.5 h-3.5 shrink-0 text-[#E6A82E]" />
+                    <span className="truncate">{user.email}</span>
+                  </div>
+                )}
                 <div className="flex items-center gap-1.5 text-xs sm:text-sm text-[#F3D8A4]">
                   <Phone className="w-3.5 h-3.5 shrink-0" />
                   <span className="tabular-nums truncate">
@@ -566,9 +581,20 @@ export function ProfileView({
               className="w-full min-h-[44px] px-4 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
             />
           </div>
+          {user.email && (
+            <div>
+              <label className="block text-xs font-semibold text-[#5A423B] mb-1.5">
+                Email Address (Google Account)
+              </label>
+              <div className="flex items-center gap-2 min-h-[44px] px-4 rounded-xl border border-[#EAE0D5] bg-[#F8F1E8] text-sm text-[#5A423B]">
+                <Mail className="w-4 h-4 text-[#6B1A1E] shrink-0" />
+                <span className="truncate">{user.email}</span>
+              </div>
+            </div>
+          )}
           <div>
             <label className="block text-xs font-semibold text-[#5A423B] mb-1.5">
-              Phone Number
+              Phone Number{!user.phone ? ' (Optional)' : ''}
             </label>
             <div className="flex items-stretch rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] focus-within:ring-2 focus-within:ring-[#6B1A1E]/25 focus-within:border-[#6B1A1E] overflow-hidden">
               <div className="flex items-center gap-1.5 px-3 bg-[#F3E9DC] border-r border-[#DFD0C0] text-xs sm:text-sm font-semibold text-[#5A423B] shrink-0 tabular-nums select-none">
@@ -578,7 +604,7 @@ export function ProfileView({
               <input
                 type="tel"
                 inputMode="numeric"
-                required
+                required={Boolean(user.phone || editPhoneDigits.trim())}
                 maxLength={20}
                 value={editPhoneDigits}
                 onChange={(e) => setEditPhoneDigits(extractIndianMobileDigits(e.target.value))}

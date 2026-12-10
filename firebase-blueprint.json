@@ -51,6 +51,20 @@
             "Cash on Delivery"
           ]
         },
+        "vipLevel": {
+          "type": "string",
+          "enum": ["VIP 1", "VIP 2", "VIP 3", "VIP 4", "VIP 5"]
+        },
+        "creditScore": {
+          "type": "number"
+        },
+        "balance": {
+          "type": "number"
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["active", "frozen"]
+        },
         "lastLoginAt": {
           "type": "string",
           "format": "date-time"
@@ -306,6 +320,19 @@
         "price": {
           "type": "number"
         },
+        "originalPrice": {
+          "type": "number"
+        },
+        "discountLabel": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "rating": {
+          "type": "number"
+        },
+        "reviewCount": {
+          "type": "number"
+        },
         "artisan": {
           "type": "string",
           "minLength": 1,
@@ -315,6 +342,26 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "materials": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "dimensions": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "image": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "svgKey": {
+          "type": "string",
+          "maxLength": 32
         },
         "wishlistOnly": {
           "type": "boolean"
@@ -342,6 +389,110 @@
         "featured",
         "createdAt",
         "updatedAt"
+      ]
+    },
+    "TrackingPhotoRecord": {
+      "title": "TrackingPhotoRecord",
+      "description": "Generated India route map and delivery checkpoint metadata",
+      "type": "object",
+      "properties": {
+        "addressId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "trackingCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "checkpointStage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "companyOrigin": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "hubLocation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 320
+        },
+        "courierName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "productTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "photoUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "recipientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "recipientPhone": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "street": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "city": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "postalCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "capturedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "addressId",
+        "userId",
+        "trackingCode",
+        "checkpointStage",
+        "companyOrigin",
+        "hubLocation",
+        "courierName",
+        "productTitle",
+        "photoUrl",
+        "recipientName",
+        "recipientPhone",
+        "street",
+        "city",
+        "postalCode",
+        "capturedAt",
+        "createdAt"
       ]
     },
     "AdminRole": {
@@ -391,6 +542,10 @@
     "/products/{productId}": {
       "schema": { "$ref": "#/entities/CatalogProduct" },
       "description": "Artisan catalog products (wishlistOnly items restricted from public list queries)"
+    },
+    "/trackingPhotos/{photoId}": {
+      "schema": { "$ref": "#/entities/TrackingPhotoRecord" },
+      "description": "Admin-generated India route map tracking photos"
     },
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminRole" },

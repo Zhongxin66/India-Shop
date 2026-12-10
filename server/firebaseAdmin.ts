@@ -21,12 +21,18 @@ export interface FirestoreUserProfileSnapshot {
   phone: string;
   linkedAccountId: string;
   defaultPaymentMethod: string;
+  vipLevel: string;
+  creditScore: number;
+  balance: number;
+  accountStatus: 'active' | 'frozen';
   createdAt: string;
 }
 
 interface FirestoreRestValue {
   stringValue?: string;
   timestampValue?: string;
+  integerValue?: string | number;
+  doubleValue?: number;
 }
 
 function readStringField(
@@ -43,6 +49,23 @@ function readTimestampField(
 ): string {
   const val = fields?.[key]?.timestampValue;
   return typeof val === 'string' ? val.trim() : '';
+}
+
+function readNumberField(
+  fields: Record<string, FirestoreRestValue> | undefined,
+  key: string,
+  fallback: number
+): number {
+  const field = fields?.[key];
+  if (!field) return fallback;
+  if (typeof field.doubleValue === 'number' && Number.isFinite(field.doubleValue)) {
+    return field.doubleValue;
+  }
+  if (field.integerValue !== undefined) {
+    const parsed = Number(field.integerValue);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return fallback;
 }
 
 /**
@@ -87,6 +110,19 @@ export async function fetchUserCloudProfileWithIdToken(
       return null;
     }
 
+    const vipRaw = readStringField(fields, 'vipLevel');
+    const vipLevel = /^VIP [1-5]$/.test(vipRaw) ? vipRaw : 'VIP 1';
+    const creditScore = Math.max(
+      0,
+      Math.min(1000, Math.round(readNumberField(fields, 'creditScore', 100)))
+    );
+    const balance = Math.max(
+      0,
+      Math.round(readNumberField(fields, 'balance', 0) * 100) / 100
+    );
+    const statusRaw = readStringField(fields, 'accountStatus');
+    const accountStatus = statusRaw === 'frozen' ? 'frozen' : 'active';
+
     return {
       uid: firebaseUid,
       displayName: readStringField(fields, 'displayName'),
@@ -94,6 +130,10 @@ export async function fetchUserCloudProfileWithIdToken(
       phone: readStringField(fields, 'phone'),
       linkedAccountId: readStringField(fields, 'linkedAccountId'),
       defaultPaymentMethod: readStringField(fields, 'defaultPaymentMethod'),
+      vipLevel,
+      creditScore,
+      balance,
+      accountStatus,
       createdAt: readTimestampField(fields, 'createdAt'),
     };
   } catch {

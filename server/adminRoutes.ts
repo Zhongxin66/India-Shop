@@ -368,12 +368,18 @@ adminRouter.put('/staff-config', requireAdmin, (req, res) => {
 
 // User Management: list & search all users (accessible to Full Admin & Staff)
 adminRouter.get('/users', requireAdminOrStaff, (req: AdminRequest, res) => {
-  const q = cleanText(req.query.q, 80).toLowerCase();
+  const q = cleanText(req.query.q, 120).toLowerCase();
+  const qDigits = q.replace(/\D/g, '');
+  const searchByRaw = cleanText(req.query.searchBy, 20).toLowerCase();
+  const searchBy =
+    searchByRaw === 'email' || searchByRaw === 'phone' || searchByRaw === 'name'
+      ? searchByRaw
+      : 'all';
   const rows = db
     .prepare(
       `SELECT
         u.id, u.name, u.email, u.phone, u.default_payment_method,
-        u.vip_level, u.credit_score, u.balance, u.account_status, u.created_at,
+        u.vip_level, u.credit_score, u.balance, u.account_status, u.firebase_uid, u.created_at,
         (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) AS order_count,
         (SELECT COUNT(*) FROM addresses a WHERE a.user_id = u.id) AS address_count,
         (SELECT COUNT(*) FROM wishlist_items w WHERE w.user_id = u.id) AS wishlist_count
@@ -390,6 +396,7 @@ adminRouter.get('/users', requireAdminOrStaff, (req: AdminRequest, res) => {
     credit_score: number;
     balance: number;
     account_status: string;
+    firebase_uid: string | null;
     created_at: string;
     order_count: number;
     address_count: number;
@@ -399,10 +406,21 @@ adminRouter.get('/users', requireAdminOrStaff, (req: AdminRequest, res) => {
   const users = rows
     .filter((r) => {
       if (!q) return true;
+      const visiblePhone = r.phone.startsWith('fb:') ? '' : r.phone;
+      const phoneMatches =
+        visiblePhone.toLowerCase().includes(q) ||
+        (qDigits.length >= 3 && visiblePhone.replace(/\D/g, '').includes(qDigits));
+      const emailMatches = (r.email ?? '').toLowerCase().includes(q);
+      const nameMatches = r.name.toLowerCase().includes(q);
+
+      if (searchBy === 'email') return emailMatches;
+      if (searchBy === 'phone') return phoneMatches;
+      if (searchBy === 'name') return nameMatches;
+
       return (
-        r.name.toLowerCase().includes(q) ||
-        r.email.toLowerCase().includes(q) ||
-        r.phone.toLowerCase().includes(q) ||
+        nameMatches ||
+        emailMatches ||
+        phoneMatches ||
         (r.vip_level ?? '').toLowerCase().includes(q) ||
         (r.account_status ?? 'active').toLowerCase().includes(q)
       );
@@ -419,6 +437,7 @@ adminRouter.get('/users', requireAdminOrStaff, (req: AdminRequest, res) => {
       accountStatus: (r.account_status === 'frozen' ? 'frozen' : 'active') as
         | 'active'
         | 'frozen',
+      firebaseUid: r.firebase_uid ?? null,
       createdAt: r.created_at,
       orderCount: r.order_count,
       addressCount: r.address_count,
@@ -439,7 +458,7 @@ adminRouter.patch('/users/:id', requireAdminOrStaff, (req: AdminRequest, res) =>
   const userId = cleanText(req.params.id, 64);
   const existing = db
     .prepare(
-      `SELECT id, name, email, phone, default_payment_method, vip_level, credit_score, balance, account_status, created_at
+      `SELECT id, name, email, phone, default_payment_method, vip_level, credit_score, balance, account_status, firebase_uid, created_at
        FROM users WHERE id = ?`
     )
     .get(userId) as
@@ -453,6 +472,7 @@ adminRouter.patch('/users/:id', requireAdminOrStaff, (req: AdminRequest, res) =>
         credit_score: number;
         balance: number;
         account_status: string;
+        firebase_uid: string | null;
         created_at: string;
       }
     | undefined;
@@ -658,12 +678,13 @@ adminRouter.patch('/users/:id', requireAdminOrStaff, (req: AdminRequest, res) =>
       id: userId,
       name,
       email,
-      phone,
+      phone: phone.startsWith('fb:') ? '' : phone,
       defaultPaymentMethod,
       vipLevel,
       creditScore,
       balance: nextBalance,
       accountStatus,
+      firebaseUid: existing.firebase_uid ?? null,
       createdAt: existing.created_at,
       orderCount: counts.order_count,
       addressCount: counts.address_count,
@@ -968,8 +989,13 @@ adminRouter.patch('/products/:id', (req, res) => {
 
 // Address Management: search user addresses across all accounts
 adminRouter.get('/addresses', (req, res) => {
-  const q = cleanText(req.query.q, 100).toLowerCase();
+  const q = cleanText(req.query.q, 120).toLowerCase();
   const qDigits = q.replace(/\D/g, '');
+  const searchByRaw = cleanText(req.query.searchBy, 20).toLowerCase();
+  const searchBy =
+    searchByRaw === 'email' || searchByRaw === 'phone' || searchByRaw === 'name'
+      ? searchByRaw
+      : 'all';
   const rows = db
     .prepare(
       `SELECT
@@ -1001,20 +1027,28 @@ adminRouter.get('/addresses', (req, res) => {
   const addresses = rows
     .filter((r) => {
       if (!q) return true;
-      const phoneDigitsMatch =
-        qDigits.length >= 3 &&
-        (r.user_phone.replace(/\D/g, '').includes(qDigits) ||
-          r.phone.replace(/\D/g, '').includes(qDigits));
+      const visibleUserPhone = r.user_phone.startsWith('fb:') ? '' : r.user_phone;
+      const phoneMatches =
+        visibleUserPhone.toLowerCase().includes(q) ||
+        r.phone.toLowerCase().includes(q) ||
+        (qDigits.length >= 3 &&
+          (visibleUserPhone.replace(/\D/g, '').includes(qDigits) ||
+            r.phone.replace(/\D/g, '').includes(qDigits)));
+      const emailMatches = (r.user_email ?? '').toLowerCase().includes(q);
+      const nameMatches =
+        r.user_name.toLowerCase().includes(q) || r.recipient_name.toLowerCase().includes(q);
+
+      if (searchBy === 'email') return emailMatches;
+      if (searchBy === 'phone') return phoneMatches;
+      if (searchBy === 'name') return nameMatches;
+
       return (
-        phoneDigitsMatch ||
-        r.user_name.toLowerCase().includes(q) ||
-        r.user_email.toLowerCase().includes(q) ||
-        r.user_phone.toLowerCase().includes(q) ||
-        r.recipient_name.toLowerCase().includes(q) ||
+        phoneMatches ||
+        emailMatches ||
+        nameMatches ||
         r.street.toLowerCase().includes(q) ||
         r.city.toLowerCase().includes(q) ||
         r.postal_code.toLowerCase().includes(q) ||
-        r.phone.toLowerCase().includes(q) ||
         r.label.toLowerCase().includes(q)
       );
     })
@@ -1030,7 +1064,7 @@ adminRouter.get('/addresses', (req, res) => {
       isDefault: Boolean(r.is_default),
       userName: r.user_name,
       userEmail: r.user_email,
-      userPhone: r.user_phone,
+      userPhone: r.user_phone.startsWith('fb:') ? '' : r.user_phone,
       latestTrackingCode: r.latest_tracking_code,
       latestOrderStatus: r.latest_order_status,
     }));
@@ -1210,3 +1244,276 @@ adminRouter.post('/addresses/:id/tracking-photo', (req, res) => {
     },
   });
 });
+
+// Restore permanent Cloud Firestore records into active server SQLite cache (Full Admin only)
+adminRouter.post('/cloud/restore', requireAdmin, (req, res) => {
+  const cloudUsers = Array.isArray(req.body?.users) ? req.body.users : [];
+  const cloudAddresses = Array.isArray(req.body?.addresses) ? req.body.addresses : [];
+  const cloudProducts = Array.isArray(req.body?.products) ? req.body.products : [];
+  const cloudPhotos = Array.isArray(req.body?.trackingPhotos) ? req.body.trackingPhotos : [];
+
+  const firebaseUidToLocalUserId = new Map<string, string>();
+  let restoredUsers = 0;
+  let restoredAddresses = 0;
+  let restoredProducts = 0;
+  let restoredPhotos = 0;
+
+  for (const u of cloudUsers) {
+    const firebaseUid = cleanText(u?.uid, 128);
+    if (!firebaseUid) continue;
+    const name = cleanText(u?.displayName, 80) || 'KalaKart Member';
+    const email = cleanText(u?.email, 120).toLowerCase();
+    const rawPhone = cleanText(u?.phone, 20);
+    const normalizedPhone = rawPhone ? normalizeIndianPhone(rawPhone) : null;
+    const defaultPaymentMethod = ALLOWED_PAYMENT_METHODS.has(u?.defaultPaymentMethod)
+      ? u.defaultPaymentMethod
+      : 'UPI (Google Pay)';
+    const vipLevel =
+      typeof u?.vipLevel === 'string' && /^VIP [1-5]$/.test(u.vipLevel) ? u.vipLevel : 'VIP 1';
+    const creditScore =
+      typeof u?.creditScore === 'number' && Number.isFinite(u.creditScore)
+        ? Math.max(0, Math.min(100, Math.round(u.creditScore)))
+        : 100;
+    const balance =
+      typeof u?.balance === 'number' && Number.isFinite(u.balance)
+        ? Math.max(0, Math.round(u.balance * 100) / 100)
+        : 0;
+    const accountStatus = u?.accountStatus === 'frozen' ? 'frozen' : 'active';
+    const createdAt = cleanText(u?.createdAt, 40) || new Date().toISOString();
+
+    const existingByUid = db
+      .prepare('SELECT id FROM users WHERE firebase_uid = ?')
+      .get(firebaseUid) as { id: string } | undefined;
+
+    if (existingByUid) {
+      firebaseUidToLocalUserId.set(firebaseUid, existingByUid.id);
+      continue;
+    }
+
+    let existingByPhone: { id: string } | undefined;
+    if (normalizedPhone) {
+      existingByPhone = db
+        .prepare('SELECT id FROM users WHERE phone = ?')
+        .get(normalizedPhone) as { id: string } | undefined;
+    }
+    if (existingByPhone) {
+      db.prepare('UPDATE users SET firebase_uid = ? WHERE id = ?').run(
+        firebaseUid,
+        existingByPhone.id
+      );
+      firebaseUidToLocalUserId.set(firebaseUid, existingByPhone.id);
+      continue;
+    }
+
+    const preferredId = cleanText(u?.linkedAccountId, 64);
+    const idExists = preferredId
+      ? Boolean(db.prepare('SELECT id FROM users WHERE id = ?').get(preferredId))
+      : true;
+    const localUserId =
+      preferredId && /^[a-zA-Z0-9_-]{8,64}$/.test(preferredId) && !idExists
+        ? preferredId
+        : crypto.randomUUID();
+
+    const phoneToStore = normalizedPhone || `fb:${firebaseUid}`;
+    const unusableSecretHash = hashPassword(crypto.randomBytes(24).toString('hex'));
+
+    db.prepare(
+      `INSERT INTO users (
+        id, name, email, phone, password_hash, default_payment_method,
+        vip_level, credit_score, balance, account_status, firebase_uid, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      localUserId,
+      name,
+      email,
+      phoneToStore,
+      unusableSecretHash,
+      defaultPaymentMethod,
+      vipLevel,
+      creditScore,
+      balance,
+      accountStatus,
+      firebaseUid,
+      createdAt
+    );
+
+    firebaseUidToLocalUserId.set(firebaseUid, localUserId);
+    restoredUsers += 1;
+  }
+
+  for (const addr of cloudAddresses) {
+    const ownerUid = cleanText(addr?.ownerId, 128);
+    const localUserId = firebaseUidToLocalUserId.get(ownerUid);
+    const addrId = cleanText(addr?.id, 64);
+    if (!localUserId || !addrId) continue;
+
+    const exists = db.prepare('SELECT id FROM addresses WHERE id = ?').get(addrId);
+    if (exists) continue;
+
+    const label = cleanText(addr?.label, 40) || 'Home';
+    const recipientName = cleanText(addr?.recipientName, 80) || 'Customer';
+    const street = cleanText(addr?.street, 200) || 'Address';
+    const city = cleanText(addr?.city, 80) || 'India';
+    const postalCode = cleanText(addr?.postalCode, 20) || '000000';
+    const phone = cleanText(addr?.phone, 20);
+    const isDefault = addr?.isDefault ? 1 : 0;
+    const createdAt = cleanText(addr?.createdAt, 40) || new Date().toISOString();
+
+    db.prepare(
+      `INSERT INTO addresses (
+        id, user_id, label, recipient_name, street, city, postal_code, phone, is_default, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      addrId,
+      localUserId,
+      label,
+      recipientName,
+      street,
+      city,
+      postalCode,
+      phone,
+      isDefault,
+      createdAt
+    );
+    restoredAddresses += 1;
+  }
+
+  for (const p of cloudProducts) {
+    const prodId = cleanText(p?.id, 80);
+    const code = cleanText(p?.code, 40);
+    const title = cleanText(p?.title, 140);
+    const category = cleanText(p?.category, 40) as CategoryId;
+    const price = Number(p?.price);
+    const artisan = cleanText(p?.artisan, 80) || 'KalaKart Artisan Guild';
+    const origin = cleanText(p?.origin, 80) || 'India';
+    if (!prodId || !code || !title || !ALLOWED_CATEGORIES.has(category) || !Number.isFinite(price) || price <= 0) {
+      continue;
+    }
+
+    const exists = db
+      .prepare('SELECT id FROM products WHERE id = ? OR code = ?')
+      .get(prodId, code);
+    if (exists) continue;
+
+    const now = new Date().toISOString();
+    const origPrice =
+      typeof p?.originalPrice === 'number' && Number.isFinite(p.originalPrice) && p.originalPrice >= price
+        ? Math.round(p.originalPrice)
+        : null;
+    const image = cleanText(p?.image, 300) || null;
+    const safeImage = image && isSafeImagePath(image) ? image : null;
+    const svgKey =
+      typeof p?.svgKey === 'string' && ALLOWED_SVG_KEYS.has(p.svgKey as SvgArtKey)
+        ? p.svgKey
+        : null;
+
+    db.prepare(
+      `INSERT INTO products (
+        id, code, title, category, price, original_price, discount_label,
+        rating, review_count, artisan, origin, description, materials,
+        dimensions, featured, wishlist_only, image, svg_key, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      prodId,
+      code,
+      title,
+      category,
+      Math.round(price),
+      origPrice,
+      cleanText(p?.discountLabel, 40) || null,
+      typeof p?.rating === 'number' ? p.rating : 4.8,
+      typeof p?.reviewCount === 'number' ? Math.round(p.reviewCount) : 0,
+      artisan,
+      origin,
+      cleanText(p?.description, 1000) || `${title} handcrafted in ${origin}.`,
+      cleanText(p?.materials, 300) || 'Handcrafted natural materials',
+      cleanText(p?.dimensions, 120) || 'Standard artisan sizing',
+      p?.featured ? 1 : 0,
+      p?.wishlistOnly ? 1 : 0,
+      safeImage,
+      svgKey,
+      now,
+      now
+    );
+    restoredProducts += 1;
+  }
+
+  for (const tp of cloudPhotos) {
+    const id = cleanText(tp?.id, 64);
+    const addressId = cleanText(tp?.addressId, 64);
+    const rawUserId = cleanText(tp?.userId, 128);
+    const localUserId =
+      firebaseUidToLocalUserId.get(rawUserId) ??
+      (db.prepare('SELECT id FROM users WHERE id = ?').get(rawUserId)
+        ? rawUserId
+        : undefined);
+    if (!id || !addressId || !localUserId) continue;
+    const addrExists = db.prepare('SELECT id FROM addresses WHERE id = ?').get(addressId);
+    if (!addrExists) continue;
+
+    const trackingCode = cleanText(tp?.trackingCode, 64);
+    const checkpointStage = cleanText(tp?.checkpointStage, 60) || 'Out for Delivery';
+    const companyOrigin = cleanText(tp?.companyOrigin, 120) || 'Company Storage (Jaipur)';
+    const hubLocation = cleanText(tp?.hubLocation, 320);
+    const courierName = cleanText(tp?.courierName, 80) || 'Company Storage Dispatch';
+    const productTitle = cleanText(tp?.productTitle, 160);
+    const capturedAt = cleanText(tp?.capturedAt, 40) || new Date().toISOString();
+    const recipientName = cleanText(tp?.recipientName, 80) || 'Customer';
+    const recipientPhone = cleanText(tp?.recipientPhone, 20);
+    const street = cleanText(tp?.street, 200);
+    const city = cleanText(tp?.city, 80);
+    const postalCode = cleanText(tp?.postalCode, 20);
+
+    const filename = `track-map-${id.replace(/[^a-zA-Z0-9_-]/g, '_')}.svg`;
+    const resolvedUploadsDir = path.resolve(uploadsDir);
+    const targetMapPath = path.resolve(resolvedUploadsDir, filename);
+    if (targetMapPath.startsWith(resolvedUploadsDir + path.sep) && !fs.existsSync(targetMapPath)) {
+      const svgMarkup = generateTrackingRouteMapSvg({
+        trackingCode,
+        checkpointStage,
+        companyOrigin,
+        hubLocation,
+        courierName,
+        productTitle,
+        recipientName,
+        recipientPhone,
+        street,
+        city,
+        postalCode,
+        capturedAt,
+      });
+      fs.writeFileSync(targetMapPath, svgMarkup, 'utf8');
+    }
+
+    const existingPhoto = db.prepare('SELECT id FROM tracking_photos WHERE id = ?').get(id);
+    if (!existingPhoto) {
+      db.prepare(
+        `INSERT INTO tracking_photos (
+          id, address_id, user_id, tracking_code, checkpoint_stage, company_origin,
+          hub_location, courier_name, product_title, photo_url, captured_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        id,
+        addressId,
+        localUserId,
+        trackingCode,
+        checkpointStage,
+        companyOrigin,
+        hubLocation,
+        courierName,
+        productTitle,
+        `/uploads/${filename}`,
+        capturedAt
+      );
+      restoredPhotos += 1;
+    }
+  }
+
+  res.json({
+    restoredUsers,
+    restoredAddresses,
+    restoredProducts,
+    restoredPhotos,
+  });
+});
+

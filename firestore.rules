@@ -46,6 +46,14 @@ service cloud.firestore {
       return status in ['Order Placed', 'Packed', 'Shipped', 'Delivered'];
     }
 
+    function isAllowedVipLevel(vip) {
+      return vip in ['VIP 1', 'VIP 2', 'VIP 3', 'VIP 4', 'VIP 5'];
+    }
+
+    function isAllowedAccountStatus(status) {
+      return status in ['active', 'frozen'];
+    }
+
     // Entity Validation Blueprints
     function isValidUserCloudProfile(data, userId) {
       return data.keys().hasAll([
@@ -66,6 +74,10 @@ service cloud.firestore {
           'invitationCode',
           'linkedAccountId',
           'defaultPaymentMethod',
+          'vipLevel',
+          'creditScore',
+          'balance',
+          'accountStatus',
           'lastLoginAt',
           'createdAt',
           'updatedAt'
@@ -78,9 +90,20 @@ service cloud.firestore {
         (!('invitationCode' in data) || (data.invitationCode is string && data.invitationCode.size() <= 32)) &&
         (!('linkedAccountId' in data) || (data.linkedAccountId is string && data.linkedAccountId.size() <= 128)) &&
         data.defaultPaymentMethod is string && isAllowedPaymentMethod(data.defaultPaymentMethod) &&
+        (!('vipLevel' in data) || (data.vipLevel is string && isAllowedVipLevel(data.vipLevel))) &&
+        (!('creditScore' in data) || (data.creditScore is int && data.creditScore >= 0 && data.creditScore <= 1000)) &&
+        (!('balance' in data) || (data.balance is number && data.balance >= 0 && data.balance <= 10000000)) &&
+        (!('accountStatus' in data) || (data.accountStatus is string && isAllowedAccountStatus(data.accountStatus))) &&
         data.lastLoginAt is timestamp &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function hasDefaultNewAccountMetrics(data) {
+      return (!('vipLevel' in data) || data.vipLevel == 'VIP 1') &&
+        (!('creditScore' in data) || data.creditScore == 100) &&
+        (!('balance' in data) || data.balance == 0) &&
+        (!('accountStatus' in data) || data.accountStatus == 'active');
     }
 
     function isValidSavedAddress(data, userId) {
@@ -207,8 +230,17 @@ service cloud.firestore {
           'title',
           'category',
           'price',
+          'originalPrice',
+          'discountLabel',
+          'rating',
+          'reviewCount',
           'artisan',
           'origin',
+          'description',
+          'materials',
+          'dimensions',
+          'image',
+          'svgKey',
           'wishlistOnly',
           'featured',
           'createdAt',
@@ -218,12 +250,76 @@ service cloud.firestore {
         data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
         data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
         data.price is number && data.price >= 0 &&
+        (!('originalPrice' in data) || (data.originalPrice is number && data.originalPrice >= data.price)) &&
+        (!('discountLabel' in data) || (data.discountLabel is string && data.discountLabel.size() <= 40)) &&
+        (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 5)) &&
+        (!('reviewCount' in data) || (data.reviewCount is int && data.reviewCount >= 0)) &&
         data.artisan is string && data.artisan.size() >= 1 && data.artisan.size() <= 80 &&
         data.origin is string && data.origin.size() >= 1 && data.origin.size() <= 80 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 1000)) &&
+        (!('materials' in data) || (data.materials is string && data.materials.size() <= 300)) &&
+        (!('dimensions' in data) || (data.dimensions is string && data.dimensions.size() <= 120)) &&
+        (!('image' in data) || (data.image is string && data.image.size() <= 300)) &&
+        (!('svgKey' in data) || (data.svgKey is string && data.svgKey.size() <= 32)) &&
         data.wishlistOnly is bool &&
         data.featured is bool &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidTrackingPhotoRecord(data) {
+      return data.keys().hasAll([
+          'addressId',
+          'userId',
+          'trackingCode',
+          'checkpointStage',
+          'companyOrigin',
+          'hubLocation',
+          'courierName',
+          'productTitle',
+          'photoUrl',
+          'recipientName',
+          'recipientPhone',
+          'street',
+          'city',
+          'postalCode',
+          'capturedAt',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'addressId',
+          'userId',
+          'trackingCode',
+          'checkpointStage',
+          'companyOrigin',
+          'hubLocation',
+          'courierName',
+          'productTitle',
+          'photoUrl',
+          'recipientName',
+          'recipientPhone',
+          'street',
+          'city',
+          'postalCode',
+          'capturedAt',
+          'createdAt'
+        ]) &&
+        data.addressId is string && isValidId(data.addressId) &&
+        data.userId is string && isValidId(data.userId) &&
+        data.trackingCode is string && data.trackingCode.size() >= 1 && data.trackingCode.size() <= 64 &&
+        data.checkpointStage is string && data.checkpointStage.size() >= 1 && data.checkpointStage.size() <= 60 &&
+        data.companyOrigin is string && data.companyOrigin.size() >= 1 && data.companyOrigin.size() <= 120 &&
+        data.hubLocation is string && data.hubLocation.size() >= 1 && data.hubLocation.size() <= 320 &&
+        data.courierName is string && data.courierName.size() >= 1 && data.courierName.size() <= 80 &&
+        data.productTitle is string && data.productTitle.size() >= 1 && data.productTitle.size() <= 160 &&
+        data.photoUrl is string && data.photoUrl.size() >= 1 && data.photoUrl.size() <= 300 &&
+        data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 80 &&
+        data.recipientPhone is string && data.recipientPhone.size() <= 20 &&
+        data.street is string && data.street.size() >= 1 && data.street.size() <= 200 &&
+        data.city is string && data.city.size() >= 1 && data.city.size() <= 80 &&
+        data.postalCode is string && data.postalCode.size() >= 1 && data.postalCode.size() <= 20 &&
+        data.capturedAt is string && data.capturedAt.size() >= 1 && data.capturedAt.size() <= 40 &&
+        data.createdAt is timestamp;
     }
 
     // Admin Membership Collection (managed outside client SDK writes)
@@ -236,7 +332,7 @@ service cloud.firestore {
     // Catalog Products Collection
     match /products/{productId} {
       allow get: if isValidId(productId);
-      allow list: if resource.data.wishlistOnly == false;
+      allow list: if resource.data.wishlistOnly == false || isAdmin();
       allow create: if isVerifiedUser() &&
         isValidId(productId) &&
         isValidCatalogProduct(incoming()) &&
@@ -249,45 +345,75 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'code', 'title', 'category', 'price', 'artisan', 'origin', 'wishlistOnly', 'featured', 'updatedAt'
+          'code', 'title', 'category', 'price', 'originalPrice', 'discountLabel',
+          'rating', 'reviewCount', 'artisan', 'origin', 'description', 'materials',
+          'dimensions', 'image', 'svgKey', 'wishlistOnly', 'featured', 'updatedAt'
         ]) &&
         isAdmin();
       allow delete: if isVerifiedUser() && isValidId(productId) && isAdmin();
     }
 
+    // Admin-generated Delivery Tracking Photos
+    match /trackingPhotos/{photoId} {
+      allow get: if isValidId(photoId) && (isAdmin() || (isVerifiedUser() && resource.data.userId == request.auth.uid));
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(photoId) &&
+        isValidTrackingPhotoRecord(incoming()) &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+      allow update: if isValidTrackingPhotoRecord(incoming()) &&
+        isVerifiedUser() &&
+        isValidId(photoId) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'checkpointStage', 'hubLocation', 'trackingCode', 'photoUrl', 'capturedAt'
+        ]) &&
+        isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(photoId) && isAdmin();
+    }
+
     // User Profiles & Private Subcollections
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if false;
+      allow list: if isAdmin();
       allow create: if isVerifiedUser() &&
         isValidId(userId) &&
         isValidUserCloudProfile(incoming(), userId) &&
         incoming().lastLoginAt == request.time &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        (isOwner(userId) || isAdmin());
+        (
+          (isOwner(userId) && hasDefaultNewAccountMetrics(incoming())) ||
+          isAdmin()
+        );
       allow update: if isValidUserCloudProfile(incoming(), userId) &&
         isVerifiedUser() &&
         isValidId(userId) &&
         incoming().uid == existing().uid &&
         incoming().createdAt == existing().createdAt &&
         (!('invitationCode' in existing()) || incoming().invitationCode == existing().invitationCode) &&
-        incoming().lastLoginAt == request.time &&
         incoming().updatedAt == request.time &&
         (
           (
             isOwner(userId) &&
+            incoming().lastLoginAt == request.time &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'email', 'phone', 'loginMethod', 'linkedAccountId', 'defaultPaymentMethod', 'lastLoginAt', 'updatedAt'
             ])
           ) ||
-          isAdmin()
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'email', 'phone', 'defaultPaymentMethod', 'vipLevel', 'creditScore', 'balance', 'accountStatus', 'updatedAt'
+            ])
+          )
         );
       allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
 
       match /addresses/{addressId} {
         allow get: if isValidId(userId) && isValidId(addressId) && (isOwner(userId) || isAdmin());
-        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow list: if (isOwner(userId) && resource.data.ownerId == request.auth.uid) || (isAdmin() && resource.data.ownerId == userId);
         allow create: if isOwner(userId) &&
           isValidId(userId) &&
           isValidId(addressId) &&
@@ -315,7 +441,7 @@ service cloud.firestore {
 
       match /wishlist/{productId} {
         allow get: if isValidId(userId) && isValidId(productId) && (isOwner(userId) || isAdmin());
-        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow list: if (isOwner(userId) && resource.data.ownerId == request.auth.uid) || (isAdmin() && resource.data.ownerId == userId);
         allow create: if isOwner(userId) &&
           isValidId(userId) &&
           isValidId(productId) &&
@@ -327,7 +453,7 @@ service cloud.firestore {
 
       match /cart/{productId} {
         allow get: if isValidId(userId) && isValidId(productId) && (isOwner(userId) || isAdmin());
-        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow list: if (isOwner(userId) && resource.data.ownerId == request.auth.uid) || (isAdmin() && resource.data.ownerId == userId);
         allow create: if isOwner(userId) &&
           isValidId(userId) &&
           isValidId(productId) &&
@@ -352,7 +478,7 @@ service cloud.firestore {
 
       match /orders/{orderId} {
         allow get: if isValidId(userId) && isValidId(orderId) && (isOwner(userId) || isAdmin());
-        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow list: if (isOwner(userId) && resource.data.ownerId == request.auth.uid) || (isAdmin() && resource.data.ownerId == userId);
         allow create: if isOwner(userId) &&
           isValidId(userId) &&
           isValidId(orderId) &&

@@ -306,8 +306,11 @@ export const api = {
     );
   },
 
-  adminGetUsers(q = '') {
-    const qs = q.trim() ? `?q=${encodeURIComponent(q.trim())}` : '';
+  adminGetUsers(q = '', searchBy: 'all' | 'email' | 'phone' | 'name' = 'all') {
+    const params = new URLSearchParams();
+    if (q.trim()) params.set('q', q.trim());
+    if (searchBy !== 'all') params.set('searchBy', searchBy);
+    const qs = params.toString() ? `?${params.toString()}` : '';
     return apiRequest<{
       users: AdminUserRecord[];
       role?: AdminRole;
@@ -409,8 +412,11 @@ export const api = {
     );
   },
 
-  adminGetAddresses(q = '') {
-    const qs = q.trim() ? `?q=${encodeURIComponent(q.trim())}` : '';
+  adminGetAddresses(q = '', searchBy: 'all' | 'email' | 'phone' | 'name' = 'all') {
+    const params = new URLSearchParams();
+    if (q.trim()) params.set('q', q.trim());
+    if (searchBy !== 'all') params.set('searchBy', searchBy);
+    const qs = params.toString() ? `?${params.toString()}` : '';
     return apiRequest<{ addresses: AdminAddressRecord[] }>(
       `/api/admin/addresses${qs}`,
       {},
@@ -445,5 +451,27 @@ export const api = {
       true
     );
   },
+
+  adminRestoreCloud(payload: {
+    users: unknown[];
+    addresses: unknown[];
+    products: unknown[];
+    trackingPhotos: unknown[];
+  }) {
+    return apiRequest<{
+      restoredUsers: number;
+      restoredAddresses: number;
+      restoredProducts: number;
+      restoredPhotos: number;
+    }>(
+      '/api/admin/cloud/restore',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      true
+    );
+  },
 };
+
 

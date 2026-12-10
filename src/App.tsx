@@ -12,7 +12,9 @@ import {
 import { api, getAuthToken, setAuthToken } from './lib/api';
 import { auth } from './firebase';
 import {
+  clearCartInFirestore,
   deleteAddressFromFirestore,
+  listPublicCloudProducts,
   loadUserCloudSnapshot,
   subscribeUserCloudActivity,
   syncAccountSnapshotToFirestore,
@@ -109,6 +111,7 @@ export default function App() {
           prev.vipLevel === me.user.vipLevel &&
           prev.creditScore === me.user.creditScore &&
           prev.name === me.user.name &&
+          prev.email === me.user.email &&
           prev.phone === me.user.phone
         ) {
           return prev;
@@ -236,12 +239,25 @@ export default function App() {
 
   async function refreshCatalog() {
     try {
-      const res = await api.getCatalog();
-      if (res.products.length > 0) {
-        setProducts(res.products);
+      const [res, cloudProducts] = await Promise.all([
+        api.getCatalog(),
+        listPublicCloudProducts().catch(() => []),
+      ]);
+      const baseProducts = res.products.length > 0 ? [...res.products] : [...PRODUCTS];
+      const existingIds = new Set(baseProducts.map((p) => p.id));
+      const existingCodes = new Set(baseProducts.map((p) => p.code.toUpperCase()));
+      for (const cp of cloudProducts) {
+        if (!cp.wishlistOnly && !existingIds.has(cp.id) && !existingCodes.has(cp.code.toUpperCase())) {
+          baseProducts.push(cp);
+          existingIds.add(cp.id);
+          existingCodes.add(cp.code.toUpperCase());
+        }
+      }
+      if (baseProducts.length > 0) {
+        setProducts(baseProducts);
         setSelectedProduct((prev) => {
-          const updated = res.products.find((p) => p.id === prev.id);
-          return updated ?? res.products[0];
+          const updated = baseProducts.find((p) => p.id === prev.id);
+          return updated ?? baseProducts[0];
         });
       }
     } catch {
@@ -395,7 +411,11 @@ export default function App() {
         if (existingToken) {
           try {
             const me = await api.getProfile();
-            setUser(me.user);
+            const restoredUser =
+              !me.user.email && firebaseUser?.emailVerified && firebaseUser.email
+                ? { ...me.user, email: firebaseUser.email }
+                : me.user;
+            setUser(restoredUser);
             if (me.user.accountStatus !== 'frozen') {
               await hydrateAccountData(
                 [],
@@ -726,7 +746,6 @@ export default function App() {
       showToast('Cart cleared');
       return;
     }
-    const previousItems = [...cartItems];
     try {
       await api.clearCart();
     } catch {
@@ -735,9 +754,7 @@ export default function App() {
     setCartItems([]);
     showToast('Cart cleared');
     if (activeFirebaseUid) {
-      for (const item of previousItems) {
-        void syncCartItemToFirestore(activeFirebaseUid, item.productId, 0).catch(() => {});
-      }
+      void clearCartInFirestore(activeFirebaseUid).catch(() => {});
     }
   }
 
@@ -1318,6 +1335,9 @@ export default function App() {
                   );
                   setUser(res.user);
                   setCartItems([]);
+                  if (activeFirebaseUid) {
+                    void clearCartInFirestore(activeFirebaseUid).catch(() => {});
+                  }
                   const notifRes = await api.getNotifications();
                   setNotifications(notifRes.notifications);
                   showToast(

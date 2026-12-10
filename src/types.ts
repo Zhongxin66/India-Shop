@@ -96,6 +96,7 @@ export interface HydratedCartItem {
 export type SelectedCategoryFilter = 'All' | CategoryId;
 
 export interface AdminUserRecord extends User {
+  firebaseUid?: string | null;
   orderCount: number;
   addressCount: number;
   wishlistCount: number;
