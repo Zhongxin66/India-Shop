@@ -4,6 +4,7 @@ import App from './App.tsx';
 import { AdminPortalApp } from './components/AdminPortalApp.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { FirebaseProvider } from './components/FirebaseProvider.tsx';
+import { LanguageProvider } from './lib/i18n.tsx';
 import './index.css';
 
 function isAdminLocation(): boolean {
@@ -44,8 +45,10 @@ function RootRouter() {
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
-    <FirebaseProvider>
-      <RootRouter />
-    </FirebaseProvider>
+    <LanguageProvider>
+      <FirebaseProvider>
+        <RootRouter />
+      </FirebaseProvider>
+    </LanguageProvider>
   </ErrorBoundary>
 );

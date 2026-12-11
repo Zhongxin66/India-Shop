@@ -533,7 +533,71 @@ app.patch('/api/auth/profile', requireAuth, (req: AuthedRequest, res) => {
   });
 });
 
-// Claim selected package commission (30%, 60%, or 70%) into user balance
+function mapCommissionOrderRows(userId: string, singleId?: string) {
+  const rows = (
+    singleId
+      ? db
+          .prepare('SELECT * FROM commission_orders WHERE user_id = ? AND id = ?')
+          .all(userId, singleId)
+      : db
+          .prepare('SELECT * FROM commission_orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 100')
+          .all(userId)
+  ) as Array<{
+    id: string;
+    user_id: string;
+    package_id: string;
+    package_title: string;
+    commission_percent: number;
+    subtotal: number;
+    commission_earned: number;
+    item_count: number;
+    created_at: string;
+  }>;
+
+  return rows.map((row) => {
+    const items = db
+      .prepare(
+        `SELECT product_id, product_code, product_title, unit_price, quantity
+         FROM commission_order_items WHERE commission_order_id = ?`
+      )
+      .all(row.id) as Array<{
+      product_id: string;
+      product_code: string;
+      product_title: string;
+      unit_price: number;
+      quantity: number;
+    }>;
+
+    return {
+      id: row.id,
+      packageId: row.package_id,
+      packageTitle: row.package_title,
+      commissionPercent: row.commission_percent,
+      subtotal: row.subtotal,
+      commissionEarned: row.commission_earned,
+      itemCount: row.item_count,
+      createdAt: row.created_at,
+      items: items.map((item) => {
+        const product = getProductFromDb(item.product_id);
+        return {
+          productId: item.product_id,
+          code: item.product_code,
+          title: item.product_title,
+          unitPrice: item.unit_price,
+          quantity: item.quantity,
+          image: product?.image,
+          svgKey: product?.svgKey,
+        };
+      }),
+    };
+  });
+}
+
+app.get('/api/auth/commission-history', requireAuth, (req: AuthedRequest, res) => {
+  res.json({ history: mapCommissionOrderRows(req.authUser!.id) });
+});
+
+// Claim selected package commission (30%, 60%, or 70%) into user balance and record history
 app.post('/api/auth/claim-commission', requireAuth, (req: AuthedRequest, res) => {
   const userId = req.authUser!.id;
   const rawPackageId = req.body?.packageId;
@@ -549,6 +613,14 @@ app.post('/api/auth/claim-commission', requireAuth, (req: AuthedRequest, res) =>
 
   const incoming = Array.isArray(req.body?.items) ? req.body.items : [];
   let subtotal = 0;
+  let itemCount = 0;
+  const verifiedItems: Array<{
+    productId: string;
+    code: string;
+    title: string;
+    unitPrice: number;
+    quantity: number;
+  }> = [];
 
   for (const entry of incoming) {
     const productId = cleanText(entry?.productId, 80);
@@ -556,9 +628,17 @@ app.post('/api/auth/claim-commission', requireAuth, (req: AuthedRequest, res) =>
     const product = getProductFromDb(productId);
     if (!product || !Number.isInteger(qty) || qty <= 0 || qty > 50) continue;
     subtotal += product.price * qty;
+    itemCount += qty;
+    verifiedItems.push({
+      productId: product.id,
+      code: product.code,
+      title: product.title,
+      unitPrice: product.price,
+      quantity: qty,
+    });
   }
 
-  if (subtotal <= 0) {
+  if (subtotal <= 0 || verifiedItems.length === 0) {
     res.status(400).json({ error: 'No valid products found for commission.' });
     return;
   }
@@ -578,9 +658,43 @@ app.post('/api/auth/claim-commission', requireAuth, (req: AuthedRequest, res) =>
 
   const commissionEarned = Math.round(subtotal * selectedPackage.rate * 100) / 100;
   const nextBalance = Math.round((currentBalance + commissionEarned) * 100) / 100;
+  const now = new Date().toISOString();
+  const historyId = `CM-${crypto.randomInt(100000, 999999)}-${Date.now().toString().slice(-4)}`;
 
   db.prepare('UPDATE users SET balance = ? WHERE id = ?').run(nextBalance, userId);
-  db.prepare('DELETE FROM cart_items WHERE user_id = ?').run(userId);
+  db.prepare(
+    `INSERT INTO commission_orders (
+      id, user_id, package_id, package_title, commission_percent,
+      subtotal, commission_earned, item_count, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    historyId,
+    userId,
+    selectedPackage.id,
+    selectedPackage.title,
+    selectedPackage.percent,
+    subtotal,
+    commissionEarned,
+    itemCount,
+    now
+  );
+
+  for (const item of verifiedItems) {
+    db.prepare(
+      `INSERT INTO commission_order_items (
+        id, commission_order_id, product_id, product_code, product_title, unit_price, quantity
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      crypto.randomUUID(),
+      historyId,
+      item.productId,
+      item.code,
+      item.title,
+      item.unitPrice,
+      item.quantity
+    );
+  }
+
   db.prepare(
     `INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
      VALUES (?, ?, ?, ?, 0, ?)`
@@ -589,8 +703,10 @@ app.post('/api/auth/claim-commission', requireAuth, (req: AuthedRequest, res) =>
     userId,
     `${selectedPackage.percent}% Commission Credited (${selectedPackage.title})`,
     `₹${commissionEarned.toLocaleString('en-IN')} was added to your KalaKart balance.`,
-    new Date().toISOString()
+    now
   );
+
+  const historyEntry = mapCommissionOrderRows(userId, historyId)[0];
 
   res.json({
     commissionEarned,
@@ -599,6 +715,7 @@ app.post('/api/auth/claim-commission', requireAuth, (req: AuthedRequest, res) =>
       ...req.authUser!,
       balance: nextBalance,
     },
+    historyEntry,
   });
 });
 

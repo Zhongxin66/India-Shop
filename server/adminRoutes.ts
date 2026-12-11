@@ -19,6 +19,7 @@ import {
   type SvgArtKey,
 } from '../src/shared/catalog.ts';
 import { normalizeIndianPhone } from '../src/shared/phone.ts';
+import { getCommissionPackage } from '../src/shared/commission.ts';
 import { generateTrackingRouteMapSvg } from './trackingMap.ts';
 
 const ALLOWED_CATEGORIES = new Set<CategoryId>(CATEGORIES.map((c) => c.id));
@@ -1245,12 +1246,612 @@ adminRouter.post('/addresses/:id/tracking-photo', (req, res) => {
   });
 });
 
+function mapAdminCommissionHistory(userId: string, singleId?: string) {
+  const rows = (
+    singleId
+      ? db
+          .prepare('SELECT * FROM commission_orders WHERE user_id = ? AND id = ?')
+          .all(userId, singleId)
+      : db
+          .prepare('SELECT * FROM commission_orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 100')
+          .all(userId)
+  ) as Array<{
+    id: string;
+    user_id: string;
+    package_id: string;
+    package_title: string;
+    commission_percent: number;
+    subtotal: number;
+    commission_earned: number;
+    item_count: number;
+    created_at: string;
+  }>;
+
+  return rows.map((row) => {
+    const items = db
+      .prepare(
+        `SELECT product_id, product_code, product_title, unit_price, quantity
+         FROM commission_order_items WHERE commission_order_id = ?`
+      )
+      .all(row.id) as Array<{
+      product_id: string;
+      product_code: string;
+      product_title: string;
+      unit_price: number;
+      quantity: number;
+    }>;
+
+    return {
+      id: row.id,
+      packageId: row.package_id,
+      packageTitle: row.package_title,
+      commissionPercent: row.commission_percent,
+      subtotal: row.subtotal,
+      commissionEarned: row.commission_earned,
+      itemCount: row.item_count,
+      createdAt: row.created_at,
+      items: items.map((item) => {
+        const product = getProductFromDb(item.product_id);
+        return {
+          productId: item.product_id,
+          code: item.product_code,
+          title: item.product_title,
+          unitPrice: item.unit_price,
+          quantity: item.quantity,
+          image: product?.image,
+          svgKey: product?.svgKey,
+        };
+      }),
+    };
+  });
+}
+
+function getAdminUserRecordById(userId: string) {
+  const row = db
+    .prepare(
+      `SELECT
+        u.id, u.name, u.email, u.phone, u.default_payment_method,
+        u.vip_level, u.credit_score, u.balance, u.account_status, u.firebase_uid, u.created_at,
+        (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) AS order_count,
+        (SELECT COUNT(*) FROM addresses a WHERE a.user_id = u.id) AS address_count,
+        (SELECT COUNT(*) FROM wishlist_items w WHERE w.user_id = u.id) AS wishlist_count
+      FROM users u
+      WHERE u.id = ?`
+    )
+    .get(userId) as
+    | {
+        id: string;
+        name: string;
+        email: string;
+        phone: string;
+        default_payment_method: string;
+        vip_level: string;
+        credit_score: number;
+        balance: number;
+        account_status: string;
+        firebase_uid: string | null;
+        created_at: string;
+        order_count: number;
+        address_count: number;
+        wishlist_count: number;
+      }
+    | undefined;
+
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    phone: row.phone.startsWith('fb:') ? '' : row.phone,
+    defaultPaymentMethod: row.default_payment_method,
+    vipLevel: row.vip_level ?? 'VIP 1',
+    creditScore: typeof row.credit_score === 'number' ? row.credit_score : 100,
+    balance: typeof row.balance === 'number' ? row.balance : 0,
+    accountStatus: (row.account_status === 'frozen' ? 'frozen' : 'active') as
+      | 'active'
+      | 'frozen',
+    firebaseUid: row.firebase_uid ?? null,
+    createdAt: row.created_at,
+    orderCount: row.order_count,
+    addressCount: row.address_count,
+    wishlistCount: row.wishlist_count,
+  };
+}
+
+// Cart Order Management: search user by phone number or gmail and list cart order history
+adminRouter.get('/cart-orders', (req, res) => {
+  const q = cleanText(req.query.q, 120).toLowerCase();
+  const qDigits = q.replace(/\D/g, '');
+  const searchByRaw = cleanText(req.query.searchBy, 20).toLowerCase();
+  const searchBy =
+    searchByRaw === 'email' || searchByRaw === 'phone' ? searchByRaw : 'all';
+
+  const userRows = db
+    .prepare(
+      `SELECT
+        u.id, u.name, u.email, u.phone, u.default_payment_method,
+        u.vip_level, u.credit_score, u.balance, u.account_status, u.firebase_uid, u.created_at,
+        (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) AS order_count,
+        (SELECT COUNT(*) FROM addresses a WHERE a.user_id = u.id) AS address_count,
+        (SELECT COUNT(*) FROM wishlist_items w WHERE w.user_id = u.id) AS wishlist_count
+      FROM users u
+      ORDER BY u.created_at DESC`
+    )
+    .all() as Array<{
+    id: string;
+    name: string;
+    email: string;
+    phone: string;
+    default_payment_method: string;
+    vip_level: string;
+    credit_score: number;
+    balance: number;
+    account_status: string;
+    firebase_uid: string | null;
+    created_at: string;
+    order_count: number;
+    address_count: number;
+    wishlist_count: number;
+  }>;
+
+  const matched = userRows
+    .filter((r) => {
+      if (!q) return true;
+      const visiblePhone = r.phone.startsWith('fb:') ? '' : r.phone;
+      const phoneMatches =
+        visiblePhone.toLowerCase().includes(q) ||
+        (qDigits.length >= 3 && visiblePhone.replace(/\D/g, '').includes(qDigits));
+      const emailMatches = (r.email ?? '').toLowerCase().includes(q);
+      const nameMatches = r.name.toLowerCase().includes(q);
+
+      if (searchBy === 'email') return emailMatches;
+      if (searchBy === 'phone') return phoneMatches;
+      return phoneMatches || emailMatches || nameMatches;
+    })
+    .map((r) => {
+      const cartRows = db
+        .prepare('SELECT product_id, quantity FROM cart_items WHERE user_id = ? ORDER BY updated_at ASC')
+        .all(r.id) as Array<{ product_id: string; quantity: number }>;
+
+      const cartItems = cartRows
+        .map((ci) => {
+          const product = getProductFromDb(ci.product_id);
+          if (!product || ci.quantity <= 0) return null;
+          return {
+            productId: product.id,
+            code: product.code,
+            title: product.title,
+            price: product.price,
+            quantity: ci.quantity,
+            image: product.image,
+            svgKey: product.svgKey,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+      const history = mapAdminCommissionHistory(r.id);
+
+      return {
+        user: {
+          id: r.id,
+          name: r.name,
+          email: r.email,
+          phone: r.phone.startsWith('fb:') ? '' : r.phone,
+          defaultPaymentMethod: r.default_payment_method,
+          vipLevel: r.vip_level ?? 'VIP 1',
+          creditScore: typeof r.credit_score === 'number' ? r.credit_score : 100,
+          balance: typeof r.balance === 'number' ? r.balance : 0,
+          accountStatus: (r.account_status === 'frozen' ? 'frozen' : 'active') as
+            | 'active'
+            | 'frozen',
+          firebaseUid: r.firebase_uid ?? null,
+          createdAt: r.created_at,
+          orderCount: r.order_count,
+          addressCount: r.address_count,
+          wishlistCount: r.wishlist_count,
+        },
+        cartItems,
+        history,
+      };
+    })
+    .sort((a, b) => {
+      const aActivity = a.history.length > 0 || a.cartItems.length > 0 ? 1 : 0;
+      const bActivity = b.history.length > 0 || b.cartItems.length > 0 ? 1 : 0;
+      if (aActivity !== bActivity) return bActivity - aActivity;
+      const aLatest = a.history[0]?.createdAt ?? a.user.createdAt;
+      const bLatest = b.history[0]?.createdAt ?? b.user.createdAt;
+      return bLatest.localeCompare(aLatest);
+    });
+
+  res.json({ users: matched });
+});
+
+// Cart Order Management: add or reduce product order quantity in an existing user history record (no money/commission changes)
+adminRouter.patch('/cart-orders/history/:historyId/adjust', (req, res) => {
+  const historyId = cleanText(req.params.historyId, 80);
+  const action =
+    req.body?.action === 'reduce'
+      ? 'reduce'
+      : req.body?.action === 'add'
+        ? 'add'
+        : null;
+  const quantity = Number(req.body?.quantity);
+  const requestedProductId = cleanText(req.body?.productId, 80);
+
+  if (!action) {
+    res.status(400).json({ error: 'Action must be "add" or "reduce".' });
+    return;
+  }
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) {
+    res.status(400).json({
+      error: 'Product order quantity must be a whole number from 1 to 100.',
+    });
+    return;
+  }
+
+  const existing = db
+    .prepare(
+      `SELECT id, user_id, item_count
+       FROM commission_orders WHERE id = ?`
+    )
+    .get(historyId) as
+    | {
+        id: string;
+        user_id: string;
+        item_count: number;
+      }
+    | undefined;
+
+  if (!existing) {
+    res.status(404).json({ error: 'User cart order history entry not found.' });
+    return;
+  }
+
+  const userRow = db
+    .prepare('SELECT id FROM users WHERE id = ?')
+    .get(existing.user_id) as { id: string } | undefined;
+
+  if (!userRow) {
+    res.status(404).json({ error: 'Owning user not found.' });
+    return;
+  }
+
+  const itemRows = db
+    .prepare(
+      `SELECT id, product_id, product_code, product_title, unit_price, quantity
+       FROM commission_order_items
+       WHERE commission_order_id = ?
+       ORDER BY rowid ASC`
+    )
+    .all(historyId) as Array<{
+    id: string;
+    product_id: string;
+    product_code: string;
+    product_title: string;
+    unit_price: number;
+    quantity: number;
+  }>;
+
+  let notificationProductTitle = 'Product order';
+
+  if (itemRows.length === 0) {
+    const nextItemCount =
+      action === 'reduce' ? existing.item_count - quantity : existing.item_count + quantity;
+    if (nextItemCount < 1) {
+      res.status(400).json({
+        error: 'Product order quantity cannot be reduced below 1.',
+      });
+      return;
+    }
+    if (nextItemCount > 100) {
+      res.status(400).json({
+        error: 'Total product order quantity cannot exceed 100 per order.',
+      });
+      return;
+    }
+
+    db.exec('BEGIN;');
+    try {
+      db.prepare('UPDATE commission_orders SET item_count = ? WHERE id = ?').run(
+        nextItemCount,
+        historyId
+      );
+      db.prepare(
+        `INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
+         VALUES (?, ?, ?, ?, 0, ?)`
+      ).run(
+        crypto.randomUUID(),
+        existing.user_id,
+        action === 'add' ? 'Product Order Quantity Added' : 'Product Order Quantity Reduced',
+        `${notificationProductTitle} quantity in order ${historyId} was ${action === 'add' ? 'increased' : 'reduced'} by ${quantity}.`,
+        new Date().toISOString()
+      );
+      db.exec('COMMIT;');
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      throw err;
+    }
+  } else {
+    const currentOrderTotal = itemRows.reduce((sum, item) => sum + item.quantity, 0);
+    const targetItem = requestedProductId
+      ? itemRows.find((item) => item.product_id === requestedProductId)
+      : itemRows[0];
+
+    if (!targetItem) {
+      if (action === 'reduce') {
+        res.status(404).json({ error: 'Selected product was not found in this order.' });
+        return;
+      }
+
+      const catalogProduct = getProductFromDb(requestedProductId);
+      if (!catalogProduct) {
+        res.status(404).json({ error: 'Selected product was not found.' });
+        return;
+      }
+      const nextOrderTotal = currentOrderTotal + quantity;
+      if (nextOrderTotal > 100) {
+        res.status(400).json({
+          error: 'Total product order quantity cannot exceed 100 per order.',
+        });
+        return;
+      }
+
+      notificationProductTitle = catalogProduct.title;
+      db.exec('BEGIN;');
+      try {
+        db.prepare(
+          `INSERT INTO commission_order_items (
+            id, commission_order_id, product_id, product_code, product_title, unit_price, quantity
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          crypto.randomUUID(),
+          historyId,
+          catalogProduct.id,
+          catalogProduct.code,
+          catalogProduct.title,
+          catalogProduct.price,
+          quantity
+        );
+        db.prepare('UPDATE commission_orders SET item_count = ? WHERE id = ?').run(
+          nextOrderTotal,
+          historyId
+        );
+        db.prepare(
+          `INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
+           VALUES (?, ?, ?, ?, 0, ?)`
+        ).run(
+          crypto.randomUUID(),
+          existing.user_id,
+          'Product Order Quantity Added',
+          `${notificationProductTitle} (× ${quantity}) was added to order ${historyId}.`,
+          new Date().toISOString()
+        );
+        db.exec('COMMIT;');
+      } catch (err) {
+        db.exec('ROLLBACK;');
+        throw err;
+      }
+    } else {
+      notificationProductTitle = targetItem.product_title;
+
+      if (action === 'add') {
+        const nextItemQty = targetItem.quantity + quantity;
+        const nextOrderTotal = currentOrderTotal + quantity;
+        if (nextOrderTotal > 100) {
+          res.status(400).json({
+            error: 'Total product order quantity cannot exceed 100 per order.',
+          });
+          return;
+        }
+
+        db.exec('BEGIN;');
+        try {
+          db.prepare('UPDATE commission_order_items SET quantity = ? WHERE id = ?').run(
+            nextItemQty,
+            targetItem.id
+          );
+          db.prepare('UPDATE commission_orders SET item_count = ? WHERE id = ?').run(
+            nextOrderTotal,
+            historyId
+          );
+          db.prepare(
+            `INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
+             VALUES (?, ?, ?, ?, 0, ?)`
+          ).run(
+            crypto.randomUUID(),
+            existing.user_id,
+            'Product Order Quantity Added',
+            `${notificationProductTitle} quantity in order ${historyId} was increased by ${quantity} (now × ${nextItemQty}).`,
+            new Date().toISOString()
+          );
+          db.exec('COMMIT;');
+        } catch (err) {
+          db.exec('ROLLBACK;');
+          throw err;
+        }
+      } else {
+        const nextItemQty = targetItem.quantity - quantity;
+        if (itemRows.length === 1) {
+          if (nextItemQty < 1) {
+            res.status(400).json({
+              error: 'Product order quantity cannot be reduced below 1.',
+            });
+            return;
+          }
+        } else if (nextItemQty < 0) {
+          res.status(400).json({
+            error: 'Cannot reduce more than the current product order quantity.',
+          });
+          return;
+        }
+
+        const nextOrderTotal = currentOrderTotal - quantity;
+        if (nextOrderTotal < 1) {
+          res.status(400).json({
+            error: 'Order must keep at least 1 product item.',
+          });
+          return;
+        }
+
+        db.exec('BEGIN;');
+        try {
+          if (nextItemQty === 0) {
+            db.prepare('DELETE FROM commission_order_items WHERE id = ?').run(targetItem.id);
+          } else {
+            db.prepare('UPDATE commission_order_items SET quantity = ? WHERE id = ?').run(
+              nextItemQty,
+              targetItem.id
+            );
+          }
+          db.prepare('UPDATE commission_orders SET item_count = ? WHERE id = ?').run(
+            nextOrderTotal,
+            historyId
+          );
+          db.prepare(
+            `INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
+             VALUES (?, ?, ?, ?, 0, ?)`
+          ).run(
+            crypto.randomUUID(),
+            existing.user_id,
+            'Product Order Quantity Reduced',
+            nextItemQty === 0
+              ? `${notificationProductTitle} was removed from order ${historyId}.`
+              : `${notificationProductTitle} quantity in order ${historyId} was reduced by ${quantity} (now × ${nextItemQty}).`,
+            new Date().toISOString()
+          );
+          db.exec('COMMIT;');
+        } catch (err) {
+          db.exec('ROLLBACK;');
+          throw err;
+        }
+      }
+    }
+  }
+
+  const historyEntry = mapAdminCommissionHistory(existing.user_id, historyId)[0];
+  const updatedUser = getAdminUserRecordById(existing.user_id);
+
+  res.json({
+    historyEntry,
+    user: updatedUser,
+  });
+});
+
+// Cart Order Management: add a new product order entry directly to a user's history (no money/commission changes)
+adminRouter.post('/cart-orders/user/:userId/history', (req, res) => {
+  const userId = cleanText(req.params.userId, 64);
+  const quantity = Number(req.body?.quantity);
+  const requestedProductId = cleanText(req.body?.productId, 80);
+  const packageInfo = getCommissionPackage(req.body?.packageId) ?? getCommissionPackage('pkg1')!;
+
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) {
+    res.status(400).json({
+      error: 'Product order quantity must be a whole number from 1 to 100.',
+    });
+    return;
+  }
+
+  const userRow = db
+    .prepare('SELECT id FROM users WHERE id = ?')
+    .get(userId) as { id: string } | undefined;
+
+  if (!userRow) {
+    res.status(404).json({ error: 'User not found.' });
+    return;
+  }
+
+  let selectedProduct: Product | undefined;
+  if (requestedProductId) {
+    selectedProduct = getProductFromDb(requestedProductId);
+    if (!selectedProduct) {
+      res.status(404).json({ error: 'Selected product was not found.' });
+      return;
+    }
+  } else {
+    const firstCartRow = db
+      .prepare('SELECT product_id FROM cart_items WHERE user_id = ? LIMIT 1')
+      .get(userId) as { product_id: string } | undefined;
+    selectedProduct =
+      (firstCartRow ? getProductFromDb(firstCartRow.product_id) : undefined) ??
+      listAllProductsFromDb()[0];
+  }
+
+  if (!selectedProduct) {
+    res.status(400).json({ error: 'No catalog product available to add.' });
+    return;
+  }
+
+  const historyId = `CM-${crypto.randomInt(100000, 999999)}-${Date.now().toString().slice(-4)}`;
+  const now = new Date().toISOString();
+
+  db.exec('BEGIN;');
+  try {
+    db.prepare(
+      `INSERT INTO commission_orders (
+        id, user_id, package_id, package_title, commission_percent,
+        subtotal, commission_earned, item_count, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      historyId,
+      userId,
+      packageInfo.id,
+      packageInfo.title,
+      packageInfo.percent,
+      0,
+      0,
+      quantity,
+      now
+    );
+
+    db.prepare(
+      `INSERT INTO commission_order_items (
+        id, commission_order_id, product_id, product_code, product_title, unit_price, quantity
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      crypto.randomUUID(),
+      historyId,
+      selectedProduct.id,
+      selectedProduct.code,
+      selectedProduct.title,
+      selectedProduct.price,
+      quantity
+    );
+
+    db.prepare(
+      `INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
+       VALUES (?, ?, ?, ?, 0, ?)`
+    ).run(
+      crypto.randomUUID(),
+      userId,
+      'Product Order Added to History',
+      `${selectedProduct.title} × ${quantity} was added to your KalaKart order history.`,
+      now
+    );
+
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+
+  const historyEntry = mapAdminCommissionHistory(userId, historyId)[0];
+  const updatedUser = getAdminUserRecordById(userId);
+
+  res.status(201).json({
+    historyEntry,
+    user: updatedUser,
+  });
+});
+
 // Restore permanent Cloud Firestore records into active server SQLite cache (Full Admin only)
 adminRouter.post('/cloud/restore', requireAdmin, (req, res) => {
   const cloudUsers = Array.isArray(req.body?.users) ? req.body.users : [];
   const cloudAddresses = Array.isArray(req.body?.addresses) ? req.body.addresses : [];
   const cloudProducts = Array.isArray(req.body?.products) ? req.body.products : [];
   const cloudPhotos = Array.isArray(req.body?.trackingPhotos) ? req.body.trackingPhotos : [];
+  const cloudHistory = Array.isArray(req.body?.commissionHistory)
+    ? req.body.commissionHistory
+    : [];
 
   const firebaseUidToLocalUserId = new Map<string, string>();
   let restoredUsers = 0;
@@ -1509,11 +2110,75 @@ adminRouter.post('/cloud/restore', requireAdmin, (req, res) => {
     }
   }
 
+  let restoredHistory = 0;
+  for (const h of cloudHistory) {
+    const ownerUid = cleanText(h?.ownerId, 128);
+    const localUserId = firebaseUidToLocalUserId.get(ownerUid);
+    const historyId = cleanText(h?.orderNumber || h?.id, 80);
+    if (!localUserId || !historyId) continue;
+
+    const exists = db.prepare('SELECT id FROM commission_orders WHERE id = ?').get(historyId);
+    if (exists) continue;
+
+    const pkg = getCommissionPackage(h?.packageId) ?? getCommissionPackage('pkg1')!;
+    const subtotal =
+      typeof h?.subtotal === 'number' && Number.isFinite(h.subtotal) && h.subtotal >= 0
+        ? Math.round(h.subtotal * 100) / 100
+        : 0;
+    const commissionEarned =
+      typeof h?.commissionEarned === 'number' &&
+      Number.isFinite(h.commissionEarned) &&
+      h.commissionEarned >= 0
+        ? Math.round(h.commissionEarned * 100) / 100
+        : 0;
+    const itemCount =
+      typeof h?.itemCount === 'number' && Number.isInteger(h.itemCount) && h.itemCount > 0
+        ? h.itemCount
+        : 1;
+    const createdAt = cleanText(h?.createdAt, 40) || new Date().toISOString();
+
+    db.prepare(
+      `INSERT INTO commission_orders (
+        id, user_id, package_id, package_title, commission_percent,
+        subtotal, commission_earned, item_count, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      historyId,
+      localUserId,
+      pkg.id,
+      cleanText(h?.packageTitle, 60) || pkg.title,
+      typeof h?.commissionPercent === 'number' ? h.commissionPercent : pkg.percent,
+      subtotal,
+      commissionEarned,
+      itemCount,
+      createdAt
+    );
+
+    const leadProdId = cleanText(h?.leadProductId, 80) || 'kk_item';
+    const leadProdCode = cleanText(h?.leadProductCode, 40) || 'KK';
+    const summaryTitle = cleanText(h?.summaryTitle, 160) || 'Confirmed Order';
+    db.prepare(
+      `INSERT INTO commission_order_items (
+        id, commission_order_id, product_id, product_code, product_title, unit_price, quantity
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      crypto.randomUUID(),
+      historyId,
+      leadProdId,
+      leadProdCode,
+      summaryTitle,
+      Math.round(subtotal),
+      itemCount
+    );
+    restoredHistory += 1;
+  }
+
   res.json({
     restoredUsers,
     restoredAddresses,
     restoredProducts,
     restoredPhotos,
+    restoredHistory,
   });
 });
 

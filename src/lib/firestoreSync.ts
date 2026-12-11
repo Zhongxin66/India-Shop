@@ -15,10 +15,12 @@ import {
 import firebaseBlueprint from '../../firebase-blueprint.json';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type { CategoryId, Product, SvgArtKey } from '../shared/catalog';
+import type { CommissionPackageId } from '../shared/commission';
 import type {
   Address,
   AdminUserRecord,
   CartItem,
+  ConfirmedOrderRecord,
   Order,
   TrackingPointPhoto,
   User,
@@ -363,6 +365,54 @@ export async function syncOrderToFirestore(uid: string, order: Order): Promise<v
   }
 }
 
+export async function syncCommissionHistoryToFirestore(
+  uid: string,
+  entry: ConfirmedOrderRecord
+): Promise<void> {
+  const safeUid = sanitizeDocId(uid);
+  const safeHistoryId = sanitizeDocId(entry.id);
+  const path = `users/${safeUid}/commissionHistory/${safeHistoryId}`;
+  const ref = doc(db, 'users', safeUid, 'commissionHistory', safeHistoryId);
+  const histProps = firebaseBlueprint.entities.CommissionHistoryRecord.properties;
+
+  const leadItem = entry.items[0];
+  const extraCount = Math.max(0, entry.items.length - 1);
+  const rawSummaryTitle = leadItem
+    ? extraCount > 0
+      ? `${leadItem.title} + ${extraCount} more`
+      : leadItem.title
+    : entry.packageTitle;
+
+  const leadImage = boundText(leadItem?.image, histProps.leadImage.maxLength, '');
+  const leadSvgKey = boundText(leadItem?.svgKey, histProps.leadSvgKey.maxLength, '');
+  const pkgId: CommissionPackageId =
+    entry.packageId === 'pkg2' || entry.packageId === 'pkg3' ? entry.packageId : 'pkg1';
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ownerId: safeUid,
+        orderNumber: boundText(entry.id, histProps.orderNumber.maxLength, safeHistoryId),
+        packageId: pkgId,
+        packageTitle: boundText(entry.packageTitle, histProps.packageTitle.maxLength, 'Package 1'),
+        commissionPercent: Math.max(0, Math.min(100, Number(entry.commissionPercent) || 30)),
+        subtotal: Math.max(0, Number(entry.subtotal) || 0),
+        commissionEarned: Math.max(0, Number(entry.commissionEarned) || 0),
+        itemCount: Math.max(1, Math.min(100, Math.round(entry.itemCount || 1))),
+        summaryTitle: boundText(rawSummaryTitle, histProps.summaryTitle.maxLength, 'Confirmed Order'),
+        leadProductId: sanitizeDocId(leadItem?.productId || 'kk_item'),
+        leadProductCode: boundText(leadItem?.code, histProps.leadProductCode.maxLength, 'KK'),
+        ...(leadImage ? { leadImage } : {}),
+        ...(leadSvgKey ? { leadSvgKey } : {}),
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 export async function syncAccountSnapshotToFirestore(
   uid: string,
   data: {
@@ -371,6 +421,7 @@ export async function syncAccountSnapshotToFirestore(
     wishlist: WishlistEntry[];
     cart: CartItem[];
     orders: Order[];
+    commissionHistory?: ConfirmedOrderRecord[];
   }
 ): Promise<void> {
   await syncUserProfileToFirestore(uid, data.user);
@@ -386,6 +437,9 @@ export async function syncAccountSnapshotToFirestore(
   for (const order of data.orders) {
     await syncOrderToFirestore(uid, order);
   }
+  for (const hist of data.commissionHistory ?? []) {
+    await syncCommissionHistoryToFirestore(uid, hist);
+  }
 }
 
 export async function loadUserCloudSnapshot(uid: string): Promise<{
@@ -393,10 +447,11 @@ export async function loadUserCloudSnapshot(uid: string): Promise<{
   wishlist: WishlistEntry[];
   cart: CartItem[];
   orders: Order[];
+  commissionHistory: ConfirmedOrderRecord[];
 }> {
   const safeUid = sanitizeDocId(uid);
 
-  const [addrSnap, wishSnap, cartSnap, orderSnap] = await Promise.all([
+  const [addrSnap, wishSnap, cartSnap, orderSnap, histSnap] = await Promise.all([
     getDocs(
       query(
         collection(db, 'users', safeUid, 'addresses'),
@@ -432,6 +487,15 @@ export async function loadUserCloudSnapshot(uid: string): Promise<{
       )
     ).catch((err) => {
       handleFirestoreError(err, OperationType.LIST, `users/${safeUid}/orders`);
+    }),
+    getDocs(
+      query(
+        collection(db, 'users', safeUid, 'commissionHistory'),
+        where('ownerId', '==', safeUid),
+        limit(50)
+      )
+    ).catch((err) => {
+      handleFirestoreError(err, OperationType.LIST, `users/${safeUid}/commissionHistory`);
     }),
   ]);
 
@@ -491,7 +555,50 @@ export async function loadUserCloudSnapshot(uid: string): Promise<{
     };
   });
 
-  return { addresses, wishlist, cart, orders };
+  const commissionHistory: ConfirmedOrderRecord[] = histSnap.docs
+    .map((d) => {
+      const data = d.data();
+      const pkgId: CommissionPackageId =
+        data.packageId === 'pkg2' || data.packageId === 'pkg3' ? data.packageId : 'pkg1';
+      const itemCount =
+        typeof data.itemCount === 'number' && data.itemCount > 0 ? Math.round(data.itemCount) : 1;
+      const subtotal = typeof data.subtotal === 'number' ? data.subtotal : 0;
+      return {
+        id: typeof data.orderNumber === 'string' ? data.orderNumber : d.id,
+        packageId: pkgId,
+        packageTitle:
+          typeof data.packageTitle === 'string' ? data.packageTitle : 'Package 1',
+        commissionPercent:
+          typeof data.commissionPercent === 'number' ? data.commissionPercent : 30,
+        subtotal,
+        commissionEarned:
+          typeof data.commissionEarned === 'number' ? data.commissionEarned : 0,
+        itemCount,
+        createdAt: toIsoTimestamp(data.createdAt),
+        items: [
+          {
+            productId:
+              typeof data.leadProductId === 'string' ? data.leadProductId : 'kk_item',
+            code: typeof data.leadProductCode === 'string' ? data.leadProductCode : 'KK',
+            title:
+              typeof data.summaryTitle === 'string'
+                ? data.summaryTitle
+                : 'Confirmed Order',
+            unitPrice: subtotal,
+            quantity: itemCount,
+            ...(typeof data.leadImage === 'string' && data.leadImage
+              ? { image: data.leadImage }
+              : {}),
+            ...(typeof data.leadSvgKey === 'string' && data.leadSvgKey
+              ? { svgKey: data.leadSvgKey as SvgArtKey }
+              : {}),
+          },
+        ],
+      };
+    })
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  return { addresses, wishlist, cart, orders, commissionHistory };
 }
 
 export function subscribeUserCloudActivity(
@@ -923,5 +1030,130 @@ export async function adminListTrackingPhotosFromFirestore(): Promise<TrackingPo
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export interface CloudCommissionHistoryRecord {
+  id: string;
+  ownerId: string;
+  orderNumber: string;
+  packageId: CommissionPackageId;
+  packageTitle: string;
+  commissionPercent: number;
+  subtotal: number;
+  commissionEarned: number;
+  itemCount: number;
+  summaryTitle: string;
+  leadProductId: string;
+  leadProductCode: string;
+  createdAt: string;
+}
+
+export async function adminListUserCommissionHistory(
+  uid: string
+): Promise<CloudCommissionHistoryRecord[]> {
+  const safeUid = sanitizeDocId(uid);
+  const path = `users/${safeUid}/commissionHistory`;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'users', safeUid, 'commissionHistory'),
+        where('ownerId', '==', safeUid),
+        limit(100)
+      )
+    );
+    return snap.docs.map((d) => {
+      const data = d.data();
+      const pkgId: CommissionPackageId =
+        data.packageId === 'pkg2' || data.packageId === 'pkg3' ? data.packageId : 'pkg1';
+      return {
+        id: d.id,
+        ownerId: safeUid,
+        orderNumber: typeof data.orderNumber === 'string' ? data.orderNumber : d.id,
+        packageId: pkgId,
+        packageTitle:
+          typeof data.packageTitle === 'string' ? data.packageTitle : 'Package 1',
+        commissionPercent:
+          typeof data.commissionPercent === 'number' ? data.commissionPercent : 30,
+        subtotal: typeof data.subtotal === 'number' ? data.subtotal : 0,
+        commissionEarned:
+          typeof data.commissionEarned === 'number' ? data.commissionEarned : 0,
+        itemCount:
+          typeof data.itemCount === 'number' && data.itemCount > 0 ? Math.round(data.itemCount) : 1,
+        summaryTitle:
+          typeof data.summaryTitle === 'string' ? data.summaryTitle : 'Confirmed Order',
+        leadProductId:
+          typeof data.leadProductId === 'string' ? data.leadProductId : 'kk_item',
+        leadProductCode:
+          typeof data.leadProductCode === 'string' ? data.leadProductCode : 'KK',
+        createdAt: toIsoTimestamp(data.createdAt),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function adminSaveCommissionHistoryInFirestore(
+  uid: string,
+  entry: ConfirmedOrderRecord
+): Promise<void> {
+  const safeUid = sanitizeDocId(uid);
+  const safeHistoryId = sanitizeDocId(entry.id);
+  const path = `users/${safeUid}/commissionHistory/${safeHistoryId}`;
+  const ref = doc(db, 'users', safeUid, 'commissionHistory', safeHistoryId);
+  const histProps = firebaseBlueprint.entities.CommissionHistoryRecord.properties;
+
+  const subtotal = Math.max(0, Math.round((Number(entry.subtotal) || 0) * 100) / 100);
+  const commissionEarned = Math.max(
+    0,
+    Math.round((Number(entry.commissionEarned) || 0) * 100) / 100
+  );
+  const itemCount = Math.max(1, Math.min(100, Math.round(entry.itemCount || 1)));
+  const leadItem = entry.items[0];
+  const extraCount = Math.max(0, entry.items.length - 1);
+  const rawSummaryTitle = leadItem
+    ? extraCount > 0
+      ? `${leadItem.title} + ${extraCount} more`
+      : leadItem.title
+    : entry.packageTitle;
+  const summaryTitle = boundText(
+    rawSummaryTitle,
+    histProps.summaryTitle.maxLength,
+    'Confirmed Order'
+  );
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        itemCount,
+        summaryTitle,
+      });
+    } else {
+      const leadImage = boundText(leadItem?.image, histProps.leadImage.maxLength, '');
+      const leadSvgKey = boundText(leadItem?.svgKey, histProps.leadSvgKey.maxLength, '');
+      const pkgId: CommissionPackageId =
+        entry.packageId === 'pkg2' || entry.packageId === 'pkg3' ? entry.packageId : 'pkg1';
+
+      await setDoc(ref, {
+        ownerId: safeUid,
+        orderNumber: boundText(entry.id, histProps.orderNumber.maxLength, safeHistoryId),
+        packageId: pkgId,
+        packageTitle: boundText(entry.packageTitle, histProps.packageTitle.maxLength, 'Package 1'),
+        commissionPercent: Math.max(0, Math.min(100, Number(entry.commissionPercent) || 30)),
+        subtotal,
+        commissionEarned,
+        itemCount,
+        summaryTitle,
+        leadProductId: sanitizeDocId(leadItem?.productId || 'kk_item'),
+        leadProductCode: boundText(leadItem?.code, histProps.leadProductCode.maxLength, 'KK'),
+        ...(leadImage ? { leadImage } : {}),
+        ...(leadSvgKey ? { leadSvgKey } : {}),
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }

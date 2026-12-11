@@ -297,6 +297,87 @@
         "updatedAt"
       ]
     },
+    "CommissionHistoryRecord": {
+      "title": "CommissionHistoryRecord",
+      "description": "Confirmed cart commission order record stored in Firestore",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "packageId": {
+          "type": "string",
+          "enum": ["pkg1", "pkg2", "pkg3"]
+        },
+        "packageTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "commissionPercent": {
+          "type": "number"
+        },
+        "subtotal": {
+          "type": "number"
+        },
+        "commissionEarned": {
+          "type": "number"
+        },
+        "itemCount": {
+          "type": "number"
+        },
+        "summaryTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "leadProductId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "leadProductCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "leadImage": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "leadSvgKey": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "orderNumber",
+        "packageId",
+        "packageTitle",
+        "commissionPercent",
+        "subtotal",
+        "commissionEarned",
+        "itemCount",
+        "summaryTitle",
+        "leadProductId",
+        "leadProductCode",
+        "createdAt"
+      ]
+    },
     "CatalogProduct": {
       "title": "CatalogProduct",
       "description": "Catalog item metadata; wishlistOnly products are excluded from public list queries",
@@ -538,6 +619,10 @@
     "/users/{userId}/orders/{orderId}": {
       "schema": { "$ref": "#/entities/CloudOrder" },
       "description": "Private user orders with status tracking"
+    },
+    "/users/{userId}/commissionHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/CommissionHistoryRecord" },
+      "description": "Private user confirmed commission order history"
     },
     "/products/{productId}": {
       "schema": { "$ref": "#/entities/CatalogProduct" },

@@ -15,6 +15,7 @@ import {
   RefreshCw,
   Search,
   Shield,
+  ShoppingCart,
   Upload,
   Users,
   X,
@@ -25,14 +26,18 @@ import {
   adminListCloudUsers,
   adminListTrackingPhotosFromFirestore,
   adminListUserAddresses,
+  adminListUserCommissionHistory,
+  adminSaveCommissionHistoryInFirestore,
   adminSaveTrackingPhotoToFirestore,
   adminSyncProductToFirestore,
   adminUpdateCloudUserProfile,
 } from '../lib/firestoreSync';
 import { CATEGORIES, PRODUCTS, type CategoryId, type Product } from '../shared/catalog';
+import { COMMISSION_PACKAGES, type CommissionPackageId } from '../shared/commission';
 import { formatIndianPhoneDisplay } from '../shared/phone';
 import type {
   AdminAddressRecord,
+  AdminCartOrderUserRecord,
   AdminRole,
   AdminUserRecord,
   StaffAccessConfig,
@@ -43,7 +48,7 @@ import { useFirebase } from './FirebaseProvider';
 
 const ADMIN_GOOGLE_EMAIL = 'longliza199@gmail.com';
 
-type AdminTab = 'users' | 'products' | 'addresses' | 'staff';
+type AdminTab = 'users' | 'products' | 'addresses' | 'cart-orders' | 'staff';
 
 const VIP_LEVELS = ['VIP 1', 'VIP 2', 'VIP 3', 'VIP 4', 'VIP 5'];
 const CHECKPOINT_STAGES = [
@@ -233,6 +238,27 @@ export function AdminView({
     null
   );
 
+  // Cart Order Management state
+  const [cartOrderSearch, setCartOrderSearch] = useState('');
+  const [cartOrderSearchBy, setCartOrderSearchBy] = useState<'all' | 'phone' | 'email'>('all');
+  const [cartOrderUsers, setCartOrderUsers] = useState<AdminCartOrderUserRecord[]>([]);
+  const [cartOrdersLoading, setCartOrdersLoading] = useState(false);
+  const [historyAdjustInputs, setHistoryAdjustInputs] = useState<
+    Record<string, { quantity: string; productId: string }>
+  >({});
+  const [adjustingHistoryId, setAdjustingHistoryId] = useState<string | null>(null);
+  const [newHistoryUserId, setNewHistoryUserId] = useState<string | null>(null);
+  const [newHistoryForm, setNewHistoryForm] = useState<{
+    productId: string;
+    quantity: string;
+    packageId: CommissionPackageId;
+  }>({
+    productId: PRODUCTS[0]?.id ?? '',
+    quantity: '1',
+    packageId: 'pkg1',
+  });
+  const [creatingHistory, setCreatingHistory] = useState(false);
+
   useEffect(() => {
     if (hasAdminSession) {
       setStatusLoading(false);
@@ -386,16 +412,23 @@ export function AdminView({
         adminListTrackingPhotosFromFirestore(),
       ]);
 
-      const addressBatches = await Promise.all(
-        cloudUsers.map((u) => adminListUserAddresses(u.uid).catch(() => []))
-      );
+      const [addressBatches, historyBatches] = await Promise.all([
+        Promise.all(
+          cloudUsers.map((u) => adminListUserAddresses(u.uid).catch(() => []))
+        ),
+        Promise.all(
+          cloudUsers.map((u) => adminListUserCommissionHistory(u.uid).catch(() => []))
+        ),
+      ]);
       const cloudAddresses = addressBatches.flat();
+      const cloudHistory = historyBatches.flat();
 
       const restoreRes = await api.adminRestoreCloud({
         users: cloudUsers,
         addresses: cloudAddresses,
         products: cloudProducts,
         trackingPhotos: cloudPhotos,
+        commissionHistory: cloudHistory,
       });
 
       const [localUsersRes, localProductsRes, localPhotosRes] = await Promise.all([
@@ -432,6 +465,7 @@ export function AdminView({
         loadUsers(userSearch, userSearchBy),
         loadProducts(),
         loadAddressesAndPhotos(addressSearch, addressSearchBy),
+        loadCartOrders(cartOrderSearch, cartOrderSearchBy),
         onCatalogUpdated(),
       ]);
 
@@ -439,10 +473,11 @@ export function AdminView({
         restoreRes.restoredUsers +
         restoreRes.restoredAddresses +
         restoreRes.restoredProducts +
-        restoreRes.restoredPhotos;
+        restoreRes.restoredPhotos +
+        (restoreRes.restoredHistory ?? 0);
       const summaryText =
         totalRestored > 0
-          ? `Restored ${restoreRes.restoredUsers} users, ${restoreRes.restoredAddresses} addresses, ${restoreRes.restoredProducts} products, and ${restoreRes.restoredPhotos} route maps from Cloud Firestore.`
+          ? `Restored ${restoreRes.restoredUsers} users, ${restoreRes.restoredAddresses} addresses, ${restoreRes.restoredProducts} products, ${restoreRes.restoredPhotos} route maps, and ${restoreRes.restoredHistory ?? 0} order history entries from Cloud Firestore.`
           : `Cloud synced (${cloudUsers.length} users, ${cloudProducts.length} products, ${cloudPhotos.length} route maps).`;
       setCloudSummary(summaryText);
       if (!quiet || totalRestored > 0) {
@@ -456,6 +491,180 @@ export function AdminView({
       }
     } finally {
       setCloudSyncing(false);
+    }
+  }
+
+  async function loadCartOrders(
+    query = cartOrderSearch,
+    searchBy = cartOrderSearchBy
+  ) {
+    setCartOrdersLoading(true);
+    setErrorBanner(null);
+    try {
+      const [res, prodRes] = await Promise.all([
+        api.adminGetCartOrders(query, searchBy),
+        products.length === 0 ? api.adminGetProducts().catch(() => null) : Promise.resolve(null),
+      ]);
+      setCartOrderUsers(res.users);
+      if (prodRes?.products) {
+        setProducts(prodRes.products);
+      }
+    } catch (err) {
+      setErrorBanner(
+        err instanceof Error ? err.message : 'Failed to load user cart orders.'
+      );
+    } finally {
+      setCartOrdersLoading(false);
+    }
+  }
+
+  function broadcastAccountSync(userId: string, accountStatus?: 'active' | 'frozen') {
+    try {
+      const channel = new BroadcastChannel('kalakart-account-sync');
+      channel.postMessage({
+        userId,
+        accountStatus,
+        commissionHistoryUpdated: true,
+      });
+      channel.close();
+    } catch {
+      // BroadcastChannel unavailable in older contexts
+    }
+  }
+
+  async function handleAdjustHistoryProductQuantity(
+    entry: AdminCartOrderUserRecord['history'][number],
+    ownerUser: AdminUserRecord,
+    action: 'add' | 'reduce',
+    explicitQuantity?: number
+  ) {
+    setNotice(null);
+    setErrorBanner(null);
+
+    const inputState = historyAdjustInputs[entry.id] ?? {
+      quantity: '1',
+      productId: entry.items[0]?.productId ?? '',
+    };
+    const quantity =
+      explicitQuantity !== undefined
+        ? explicitQuantity
+        : Number(inputState.quantity.trim() || '1');
+
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) {
+      setErrorBanner('Please enter a whole product quantity between 1 and 100.');
+      return;
+    }
+
+    const targetProductId =
+      inputState.productId || entry.items[0]?.productId || undefined;
+
+    setAdjustingHistoryId(entry.id);
+    try {
+      const res = await api.adminAdjustCartOrderHistory(entry.id, {
+        action,
+        quantity,
+        productId: targetProductId,
+      });
+
+      setCartOrderUsers((prev) =>
+        prev.map((record) => {
+          if (record.user.id !== ownerUser.id) return record;
+          return {
+            ...record,
+            user: res.user ?? record.user,
+            history: record.history.map((h) =>
+              h.id === entry.id ? res.historyEntry : h
+            ),
+          };
+        })
+      );
+
+      if (res.user) {
+        setUsers((prev) => prev.map((u) => (u.id === res.user!.id ? res.user! : u)));
+        broadcastAccountSync(res.user.id, res.user.accountStatus);
+      } else {
+        broadcastAccountSync(ownerUser.id, ownerUser.accountStatus);
+      }
+
+      await onCurrentUserMayHaveChanged();
+      if (isCloudAdminConnected && (res.user?.firebaseUid || ownerUser.firebaseUid)) {
+        const fbUid = (res.user?.firebaseUid || ownerUser.firebaseUid)!;
+        await adminSaveCommissionHistoryInFirestore(fbUid, res.historyEntry).catch(() => {});
+      }
+
+      const unitWord = quantity === 1 ? 'product unit' : 'product units';
+      setNotice(
+        `${action === 'add' ? 'Added' : 'Reduced'} ${quantity} ${unitWord} ${action === 'add' ? 'to' : 'from'} ${entry.id} for ${ownerUser.name} (total qty: ${res.historyEntry.itemCount}).`
+      );
+    } catch (err) {
+      setErrorBanner(
+        err instanceof Error ? err.message : 'Could not update product order quantity.'
+      );
+    } finally {
+      setAdjustingHistoryId(null);
+    }
+  }
+
+  async function handleCreateHistoryEntry(e: React.FormEvent, ownerUser: AdminUserRecord) {
+    e.preventDefault();
+    setNotice(null);
+    setErrorBanner(null);
+
+    const quantity = Number(newHistoryForm.quantity);
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) {
+      setErrorBanner('Please enter a whole product quantity between 1 and 100.');
+      return;
+    }
+
+    setCreatingHistory(true);
+    try {
+      const res = await api.adminCreateUserCartOrderHistory(ownerUser.id, {
+        productId: newHistoryForm.productId || undefined,
+        quantity,
+        packageId: newHistoryForm.packageId,
+      });
+
+      setCartOrderUsers((prev) =>
+        prev.map((record) => {
+          if (record.user.id !== ownerUser.id) return record;
+          return {
+            ...record,
+            user: res.user ?? record.user,
+            history: [res.historyEntry, ...record.history],
+          };
+        })
+      );
+
+      if (res.user) {
+        setUsers((prev) => prev.map((u) => (u.id === res.user!.id ? res.user! : u)));
+        broadcastAccountSync(res.user.id, res.user.accountStatus);
+      } else {
+        broadcastAccountSync(ownerUser.id, ownerUser.accountStatus);
+      }
+
+      setNewHistoryUserId(null);
+      setNewHistoryForm({
+        productId: (products[0] ?? PRODUCTS[0])?.id ?? '',
+        quantity: '1',
+        packageId: 'pkg1',
+      });
+
+      await onCurrentUserMayHaveChanged();
+      if (isCloudAdminConnected && (res.user?.firebaseUid || ownerUser.firebaseUid)) {
+        const fbUid = (res.user?.firebaseUid || ownerUser.firebaseUid)!;
+        await adminSaveCommissionHistoryInFirestore(fbUid, res.historyEntry).catch(() => {});
+      }
+
+      const addedTitle = res.historyEntry.items[0]?.title ?? 'Product order';
+      setNotice(
+        `Added ${addedTitle} × ${quantity} to ${ownerUser.name}'s order history.`
+      );
+    } catch (err) {
+      setErrorBanner(
+        err instanceof Error ? err.message : 'Could not add product order to user history.'
+      );
+    } finally {
+      setCreatingHistory(false);
     }
   }
 
@@ -501,6 +710,8 @@ export function AdminView({
       loadProducts();
     } else if (activeTab === 'addresses') {
       loadAddressesAndPhotos(addressSearch, addressSearchBy);
+    } else if (activeTab === 'cart-orders') {
+      loadCartOrders(cartOrderSearch, cartOrderSearchBy);
     } else if (activeTab === 'staff') {
       loadStaffConfig();
     }
@@ -1097,6 +1308,23 @@ export function AdminView({
             >
               <MapPin className="w-4 h-4" />
               <span>Address &amp; Tracking Photo</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('cart-orders');
+                setNotice(null);
+                setErrorBanner(null);
+              }}
+              className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
+                activeTab === 'cart-orders'
+                  ? 'bg-[#6B1A1E] text-white shadow-xs'
+                  : 'text-[#5A423B] hover:text-[#1F1614]'
+              }`}
+            >
+              <ShoppingCart className="w-4 h-4" />
+              <span>Cart Order</span>
             </button>
 
             <button
@@ -2335,7 +2563,428 @@ export function AdminView({
         </div>
       )}
 
-      {/* TAB 4: STAFF ACCESS SETTINGS (FULL ADMIN ONLY) */}
+      {/* TAB 4: CART ORDER MANAGEMENT (SEARCH PHONE OR GMAIL & ADJUST PRODUCT ORDER QUANTITY) */}
+      {adminRole === 'admin' && activeTab === 'cart-orders' && (
+        <div className="space-y-5">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void loadCartOrders(cartOrderSearch, cartOrderSearchBy);
+            }}
+            className="bg-white rounded-2xl border border-[#E7DACB] p-4 space-y-2.5"
+          >
+            <label
+              htmlFor="admin-cart-order-search"
+              className="block text-xs font-semibold text-[#5A423B]"
+            >
+              Search User by Phone Number or Gmail
+            </label>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <select
+                aria-label="Search cart order user field"
+                value={cartOrderSearchBy}
+                onChange={(e) => {
+                  const nextField = e.target.value as 'all' | 'phone' | 'email';
+                  setCartOrderSearchBy(nextField);
+                  void loadCartOrders(cartOrderSearch, nextField);
+                }}
+                className="min-h-[44px] px-3.5 rounded-xl bg-[#FCF9F5] border border-[#DFD0C0] text-xs sm:text-sm font-medium text-[#4B3934]"
+              >
+                <option value="all">Phone or Gmail</option>
+                <option value="phone">Phone Number</option>
+                <option value="email">Gmail / Email</option>
+              </select>
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-[#76615A] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  id="admin-cart-order-search"
+                  type="search"
+                  value={cartOrderSearch}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setCartOrderSearch(next);
+                    if (!next.trim()) {
+                      void loadCartOrders('', cartOrderSearchBy);
+                    }
+                  }}
+                  placeholder={
+                    cartOrderSearchBy === 'phone'
+                      ? 'Enter user phone number (e.g., 9876543210)...'
+                      : cartOrderSearchBy === 'email'
+                        ? 'Enter user Gmail address (e.g., user@gmail.com)...'
+                        : 'Enter phone number or Gmail address...'
+                  }
+                  className="w-full min-h-[44px] pl-10 pr-4 rounded-xl bg-[#FCF9F5] border border-[#DFD0C0] text-sm"
+                />
+              </div>
+              <button
+                type="submit"
+                className="min-h-[44px] px-5 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-xs sm:text-sm font-semibold whitespace-nowrap"
+              >
+                Search
+              </button>
+            </div>
+          </form>
+
+          {cartOrdersLoading ? (
+            <div className="bg-white rounded-2xl border border-[#E7DACB] p-8 text-center text-sm text-[#76615A]">
+              Loading user cart orders &amp; history...
+            </div>
+          ) : cartOrderUsers.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-[#E7DACB] p-8 text-center text-sm text-[#76615A]">
+              No users match that phone number or Gmail address.
+            </div>
+          ) : (
+            <div className="space-y-5">
+              {cartOrderUsers.map(({ user: recordUser, cartItems, history }) => {
+                const isFrozen = recordUser.accountStatus === 'frozen';
+                const totalHistoryProducts = history.reduce(
+                  (sum, h) => sum + (h.itemCount || 0),
+                  0
+                );
+                const isAddingNewEntry = newHistoryUserId === recordUser.id;
+                const catalogOptions = products.length > 0 ? products : PRODUCTS;
+
+                return (
+                  <section
+                    key={recordUser.id}
+                    className="bg-white rounded-2xl border border-[#E7DACB] overflow-hidden shadow-xs"
+                  >
+                    {/* User Summary Header */}
+                    <div className="p-4 sm:p-5 bg-[#FAF4EC] border-b border-[#E7DACB] flex flex-col md:flex-row md:items-center justify-between gap-3">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="text-base font-bold text-[#1F1614] truncate">
+                            {recordUser.name}
+                          </h2>
+                          <span className="px-2 py-0.5 rounded-md bg-[#6B1A1E]/10 text-[#6B1A1E] text-[11px] font-semibold">
+                            {recordUser.vipLevel}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+                              isFrozen
+                                ? 'bg-[#FDF2F2] text-[#9B1C1C]'
+                                : 'bg-[#ECFDF5] text-[#065F46]'
+                            }`}
+                          >
+                            {isFrozen ? 'Frozen' : 'Active'}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#5A423B]">
+                          {recordUser.email && (
+                            <span className="inline-flex items-center gap-1 text-[#6B1A1E] font-medium">
+                              <Mail className="w-3.5 h-3.5 shrink-0" />
+                              <span>{recordUser.email}</span>
+                            </span>
+                          )}
+                          <span className="tabular-nums">
+                            Phone:{' '}
+                            {recordUser.phone
+                              ? formatIndianPhoneDisplay(recordUser.phone)
+                              : 'Not set'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-3 shrink-0 tabular-nums">
+                        <div className="rounded-xl bg-white border border-[#DFD0C0] px-3.5 py-2">
+                          <p className="text-[11px] text-[#76615A]">Ordered Products</p>
+                          <p className="text-base font-bold text-[#1F1614]">
+                            {totalHistoryProducts}{' '}
+                            {totalHistoryProducts === 1 ? 'unit' : 'units'}
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isAddingNewEntry) {
+                              setNewHistoryUserId(null);
+                            } else {
+                              setNewHistoryUserId(recordUser.id);
+                              setNewHistoryForm({
+                                productId:
+                                  cartItems[0]?.productId ??
+                                  catalogOptions[0]?.id ??
+                                  '',
+                                quantity: '1',
+                                packageId: 'pkg1',
+                              });
+                            }
+                          }}
+                          className="min-h-[42px] px-4 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>
+                            {isAddingNewEntry
+                              ? 'Cancel Add Order'
+                              : 'Add Product Order'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Active Cart Snapshot */}
+                    {cartItems.length > 0 && (
+                      <div className="px-4 sm:px-5 py-3 bg-[#FCF9F5] border-b border-[#EFE4D6] flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex flex-wrap items-center gap-2 text-[#5A423B]">
+                          <ShoppingCart className="w-3.5 h-3.5 text-[#6B1A1E]" />
+                          <span className="font-semibold text-[#1F1614]">
+                            Current Cart ({cartItems.reduce((s, i) => s + i.quantity, 0)}{' '}
+                            products):
+                          </span>
+                          <span>
+                            {cartItems
+                              .map((ci) => `${ci.code} ${ci.title} × ${ci.quantity}`)
+                              .join(', ')}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Optional Inline Form to Add New Product Order Entry */}
+                    {isAddingNewEntry && (
+                      <form
+                        onSubmit={(e) => void handleCreateHistoryEntry(e, recordUser)}
+                        className="p-4 sm:p-5 bg-[#FFFDF9] border-b border-[#E7DACB] space-y-3"
+                      >
+                        <p className="text-xs font-bold text-[#1F1614]">
+                          Add Product Order to {recordUser.name}&apos;s History (Product Qty Only)
+                        </p>
+                        <div className="grid sm:grid-cols-3 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-[#5A423B] mb-1">
+                              Product
+                            </label>
+                            <select
+                              value={newHistoryForm.productId}
+                              onChange={(e) =>
+                                setNewHistoryForm((prev) => ({
+                                  ...prev,
+                                  productId: e.target.value,
+                                }))
+                              }
+                              className="w-full min-h-[40px] px-3 rounded-xl border border-[#DFD0C0] bg-white text-sm"
+                            >
+                              {catalogOptions.map((prod) => (
+                                <option key={prod.id} value={prod.id}>
+                                  {prod.code} · {prod.title}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-[#5A423B] mb-1">
+                              Product Order Quantity
+                            </label>
+                            <input
+                              type="number"
+                              required
+                              min={1}
+                              max={100}
+                              step={1}
+                              value={newHistoryForm.quantity}
+                              onChange={(e) =>
+                                setNewHistoryForm((prev) => ({
+                                  ...prev,
+                                  quantity: e.target.value,
+                                }))
+                              }
+                              placeholder="1"
+                              className="w-full min-h-[40px] px-3 rounded-xl border border-[#DFD0C0] bg-white text-sm tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-[#5A423B] mb-1">
+                              Package
+                            </label>
+                            <select
+                              value={newHistoryForm.packageId}
+                              onChange={(e) =>
+                                setNewHistoryForm((prev) => ({
+                                  ...prev,
+                                  packageId: e.target.value as CommissionPackageId,
+                                }))
+                              }
+                              className="w-full min-h-[40px] px-3 rounded-xl border border-[#DFD0C0] bg-white text-sm"
+                            >
+                              {COMMISSION_PACKAGES.map((pkg) => (
+                                <option key={pkg.id} value={pkg.id}>
+                                  {pkg.title} ({pkg.percent}%)
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="submit"
+                            disabled={creatingHistory}
+                            className="min-h-[40px] px-4 rounded-xl bg-[#065F46] hover:bg-[#054E3A] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>
+                              {creatingHistory
+                                ? 'Adding...'
+                                : 'Add Product to User History'}
+                            </span>
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    {/* User Cart Order History List */}
+                    <div className="divide-y divide-[#F2E7DA]">
+                      {history.length === 0 ? (
+                        <div className="p-5 text-xs text-[#76615A]">
+                          No product order history for this user yet. Use &ldquo;Add Product Order&rdquo; above to add a product order, or wait until the user confirms an order.
+                        </div>
+                      ) : (
+                        history.map((entry) => {
+                          const leadItem = entry.items[0];
+                          const itemsText = entry.items
+                            .map((item) => `${item.title} × ${item.quantity}`)
+                            .join(', ');
+                          const codesText = entry.items
+                            .map((item) => item.code)
+                            .join(', ');
+                          const adjustState = historyAdjustInputs[entry.id] ?? {
+                            quantity: '1',
+                            productId: leadItem?.productId ?? '',
+                          };
+                          const isBusy = adjustingHistoryId === entry.id;
+
+                          return (
+                            <div
+                              key={entry.id}
+                              className="p-4 sm:p-5 flex flex-col xl:flex-row xl:items-center justify-between gap-4"
+                            >
+                              <div className="flex items-start gap-3.5 min-w-0">
+                                <div className="w-14 h-14 rounded-xl bg-[#F5ECE2] border border-[#E7DACB] overflow-hidden shrink-0 flex items-center justify-center">
+                                  {leadItem ? (
+                                    <ProductMedia
+                                      image={leadItem.image}
+                                      svgKey={leadItem.svgKey}
+                                      alt={leadItem.title}
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <ShoppingCart className="w-5 h-5 text-[#6B1A1E]" />
+                                  )}
+                                </div>
+                                <div className="min-w-0 space-y-0.5">
+                                  <p className="text-[11px] font-semibold text-[#6B1A1E] tabular-nums">
+                                    {entry.id} · {entry.packageTitle} ·{' '}
+                                    {formatDateTime(entry.createdAt)}
+                                  </p>
+                                  <p className="text-sm font-bold text-[#1F1614] truncate">
+                                    {itemsText || entry.packageTitle}
+                                  </p>
+                                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums">
+                                    {codesText && (
+                                      <span className="text-[#76615A]">
+                                        Code: {codesText}
+                                      </span>
+                                    )}
+                                    <span className="text-[#1F1614] font-bold">
+                                      Product Order Qty: {entry.itemCount}{' '}
+                                      {entry.itemCount === 1 ? 'unit' : 'units'}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Add / Reduce Product Order Quantity Controls */}
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                {entry.items.length > 1 && (
+                                  <select
+                                    aria-label={`Select product in order ${entry.id}`}
+                                    value={adjustState.productId || leadItem?.productId || ''}
+                                    onChange={(e) =>
+                                      setHistoryAdjustInputs((prev) => ({
+                                        ...prev,
+                                        [entry.id]: {
+                                          ...adjustState,
+                                          productId: e.target.value,
+                                        },
+                                      }))
+                                    }
+                                    className="min-h-[40px] max-w-[180px] px-2.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-xs font-medium text-[#4B3934]"
+                                  >
+                                    {entry.items.map((item) => (
+                                      <option key={item.productId} value={item.productId}>
+                                        {item.code} · {item.title} (×{item.quantity})
+                                      </option>
+                                    ))}
+                                  </select>
+                                )}
+
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={100}
+                                  step={1}
+                                  aria-label={`Product quantity to add or reduce for ${entry.id}`}
+                                  value={adjustState.quantity}
+                                  onChange={(e) =>
+                                    setHistoryAdjustInputs((prev) => ({
+                                      ...prev,
+                                      [entry.id]: {
+                                        ...adjustState,
+                                        quantity: e.target.value,
+                                      },
+                                    }))
+                                  }
+                                  placeholder="Qty"
+                                  className="w-20 min-h-[40px] px-3 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm tabular-nums text-center"
+                                />
+
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    void handleAdjustHistoryProductQuantity(
+                                      entry,
+                                      recordUser,
+                                      'add'
+                                    )
+                                  }
+                                  className="min-h-[40px] px-3.5 rounded-xl bg-[#065F46] hover:bg-[#054E3A] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                  <span>Add Product</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    void handleAdjustHistoryProductQuantity(
+                                      entry,
+                                      recordUser,
+                                      'reduce'
+                                    )
+                                  }
+                                  className="min-h-[40px] px-3.5 rounded-xl border border-[#E5B8B8] bg-[#FDF2F2] hover:bg-[#FBE4E4] disabled:opacity-60 text-[#9B1C1C] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+                                >
+                                  <Minus className="w-3.5 h-3.5" />
+                                  <span>Reduce Product</span>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 5: STAFF ACCESS SETTINGS (FULL ADMIN ONLY) */}
       {adminRole === 'admin' && activeTab === 'staff' && (
         <div className="max-w-2xl bg-white rounded-2xl border border-[#E7DACB] p-5 sm:p-6 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#EFE4D6] pb-4">

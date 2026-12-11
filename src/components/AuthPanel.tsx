@@ -2,10 +2,12 @@ import { useState } from 'react';
 import { Eye, EyeOff, KeyRound, Lock, Phone, User as UserIcon } from 'lucide-react';
 import { api, setAuthToken } from '../lib/api';
 import { syncUserProfileToFirestore } from '../lib/firestoreSync';
+import { useLanguage } from '../lib/i18n';
 import { extractIndianMobileDigits, normalizeIndianPhone } from '../shared/phone';
 import type { User } from '../types';
 import { KalaKartLotusLogo } from './ArtisanalArtwork';
 import { useFirebase } from './FirebaseProvider';
+import { LanguageSwitcher } from './LanguageSwitcher';
 
 const REQUIRED_INVITATION_CODE = 'INF541';
 
@@ -24,6 +26,7 @@ export function AuthPanel({
   onSuccess,
   onCancel,
 }: AuthPanelProps) {
+  const { t } = useLanguage();
   const { signInWithGoogle } = useFirebase();
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
   const [name, setName] = useState('');
@@ -162,18 +165,20 @@ export function AuthPanel({
       data-auth-panel="true"
       className="bg-white rounded-2xl border border-[#E7DACB] p-5 sm:p-8 shadow-sm max-w-md w-full mx-auto"
     >
+      <div className="flex justify-center mb-4">
+        <LanguageSwitcher variant="surface" />
+      </div>
+
       <div className="flex flex-col items-center text-center mb-5 sm:mb-6">
         <div className="w-12 h-12 rounded-2xl bg-[#6B1A1E] flex items-center justify-center mb-3">
           <KalaKartLotusLogo className="w-8 h-8" />
         </div>
         <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#1F1614] text-balance">
-          {title ?? (mode === 'login' ? 'Sign in to KalaKart' : 'Create your KalaKart account')}
+          {title ?? (mode === 'login' ? t.signInTitle : t.registerTitle)}
         </h2>
         <p className="text-xs sm:text-sm text-[#76615A] mt-1">
           {subtitle ??
-            (mode === 'login'
-              ? 'Sign in with Google Cloud Sync or your +91 mobile number.'
-              : 'Register with Google Cloud Sync or your +91 mobile number.')}
+            (mode === 'login' ? t.signInSubtitle : t.registerSubtitle)}
         </p>
       </div>
 
@@ -192,7 +197,7 @@ export function AuthPanel({
               : 'text-[#76615A] hover:text-[#1F1614]'
           }`}
         >
-          Sign In
+          {t.signIn}
         </button>
         <button
           type="button"
@@ -207,7 +212,7 @@ export function AuthPanel({
               : 'text-[#76615A] hover:text-[#1F1614]'
           }`}
         >
-          Register
+          {t.registerTab}
         </button>
       </div>
 
@@ -261,17 +266,17 @@ export function AuthPanel({
           </svg>
           <span>
             {googleLoading
-              ? 'Connecting Google...'
+              ? t.connectingGoogle
               : mode === 'register'
-                ? 'Register with Google'
-                : 'Continue with Google'}
+                ? t.registerWithGoogle
+                : t.continueWithGoogle}
           </span>
         </button>
 
         <div className="relative flex items-center py-1">
           <div className="flex-1 border-t border-[#EAE0D5]" />
           <span className="px-3 text-[11px] font-medium text-[#8C746C] uppercase tracking-wider">
-            or use mobile number
+            {t.orUseMobileNumber}
           </span>
           <div className="flex-1 border-t border-[#EAE0D5]" />
         </div>
@@ -284,7 +289,7 @@ export function AuthPanel({
               htmlFor="auth-name"
               className="block text-xs font-semibold text-[#5A423B] mb-1.5"
             >
-              Full Name
+              {t.fullNameLabel}
             </label>
             <div className="relative">
               <UserIcon className="w-4 h-4 text-[#8C746C] absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -297,7 +302,7 @@ export function AuthPanel({
                 maxLength={80}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Enter your full name"
+                placeholder={t.fullNamePlaceholder}
                 className="w-full min-h-[46px] pl-10 pr-4 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm sm:text-base text-[#1F1614] focus:outline-none focus:ring-2 focus:ring-[#6B1A1E]/25 focus:border-[#6B1A1E]"
               />
             </div>
@@ -309,7 +314,7 @@ export function AuthPanel({
             htmlFor="auth-phone"
             className="block text-xs font-semibold text-[#5A423B] mb-1.5"
           >
-            Phone Number
+            {t.phoneNumber}
           </label>
           <div className="flex items-stretch rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] focus-within:ring-2 focus-within:ring-[#6B1A1E]/25 focus-within:border-[#6B1A1E] overflow-hidden">
             <div className="flex items-center gap-1.5 px-3 bg-[#F3E9DC] border-r border-[#DFD0C0] text-xs sm:text-sm font-semibold text-[#5A423B] shrink-0 tabular-nums select-none">
@@ -330,7 +335,7 @@ export function AuthPanel({
             />
           </div>
           <p className="mt-1 text-[11px] text-[#76615A]">
-            Enter your 10-digit Indian phone number (starts with 6, 7, 8, or 9).
+            {t.mobileHint}
           </p>
         </div>
 
@@ -339,7 +344,7 @@ export function AuthPanel({
             htmlFor="auth-password"
             className="block text-xs font-semibold text-[#5A423B] mb-1.5"
           >
-            Password
+            {t.passwordLabel}
           </label>
           <div className="relative">
             <Lock className="w-4 h-4 text-[#8C746C] absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -352,7 +357,7 @@ export function AuthPanel({
               maxLength={128}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder={mode === 'register' ? 'At least 6 characters' : 'Enter your password'}
+              placeholder={mode === 'register' ? t.passwordPlaceholderRegister : t.passwordPlaceholderLogin}
               className="w-full min-h-[46px] pl-10 pr-12 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm sm:text-base text-[#1F1614] focus:outline-none focus:ring-2 focus:ring-[#6B1A1E]/25 focus:border-[#6B1A1E]"
             />
             <button
@@ -372,7 +377,7 @@ export function AuthPanel({
               htmlFor="auth-invitation-code"
               className="block text-xs font-semibold text-[#5A423B] mb-1.5"
             >
-              Invitation Code
+              {t.invitationCodeLabel}
             </label>
             <div className="relative">
               <KeyRound className="w-4 h-4 text-[#8C746C] absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -383,12 +388,12 @@ export function AuthPanel({
                 maxLength={32}
                 value={invitationCode}
                 onChange={(e) => setInvitationCode(e.target.value)}
-                placeholder="Enter invitation code"
+                placeholder={t.invitationCodePlaceholder}
                 className="w-full min-h-[46px] pl-10 pr-4 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm sm:text-base text-[#1F1614] tracking-wide focus:outline-none focus:ring-2 focus:ring-[#6B1A1E]/25 focus:border-[#6B1A1E]"
               />
             </div>
             <p className="mt-1 text-[11px] text-[#76615A]">
-              Required invitation code for account registration.
+              {t.invitationCodeHint}
             </p>
           </div>
         )}
@@ -400,11 +405,11 @@ export function AuthPanel({
         >
           {loading
             ? mode === 'login'
-              ? 'Signing in...'
-              : 'Creating account...'
+              ? t.signingIn
+              : t.creatingAccount
             : mode === 'login'
-              ? 'Sign In'
-              : 'Create Account'}
+              ? t.signIn
+              : t.createAccountBtn}
         </button>
 
         {onCancel && (
@@ -413,7 +418,7 @@ export function AuthPanel({
             onClick={onCancel}
             className="w-full min-h-[44px] rounded-xl border border-[#E2D5C6] text-sm font-medium text-[#5A423B] hover:bg-[#F7F0E6] transition-colors"
           >
-            Continue browsing as guest
+            {t.continueAsGuest}
           </button>
         )}
       </form>

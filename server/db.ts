@@ -145,6 +145,30 @@ db.exec(`
     created_at TEXT NOT NULL,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   );
+
+  CREATE TABLE IF NOT EXISTS commission_orders (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    package_id TEXT NOT NULL,
+    package_title TEXT NOT NULL,
+    commission_percent REAL NOT NULL,
+    subtotal REAL NOT NULL,
+    commission_earned REAL NOT NULL,
+    item_count INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS commission_order_items (
+    id TEXT PRIMARY KEY,
+    commission_order_id TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    product_code TEXT NOT NULL,
+    product_title TEXT NOT NULL,
+    unit_price INTEGER NOT NULL,
+    quantity INTEGER NOT NULL,
+    FOREIGN KEY (commission_order_id) REFERENCES commission_orders(id) ON DELETE CASCADE
+  );
 `);
 
 const userColumns = db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;

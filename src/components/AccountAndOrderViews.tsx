@@ -24,6 +24,7 @@ import {
   formatIndianPhoneDisplay,
   normalizeIndianPhone,
 } from '../shared/phone';
+import { useLanguage } from '../lib/i18n';
 import type { Address, Order, ProfileSubView, User } from '../types';
 import {
   DeliveryTruckIllustration,
@@ -32,6 +33,7 @@ import {
   ProductMedia,
 } from './ArtisanalArtwork';
 import { AuthPanel } from './AuthPanel';
+import { LanguageSwitcher } from './LanguageSwitcher';
 
 const TRACK_STAGES = ['Order Placed', 'Packed', 'Shipped', 'Delivered'] as const;
 
@@ -42,6 +44,7 @@ interface TrackOrderViewProps {
 }
 
 export function TrackOrderView({ order, onBack, onAdvanceOrder }: TrackOrderViewProps) {
+  const { lang, t, orderStatusLabel } = useLanguage();
   const [advancing, setAdvancing] = useState(false);
   const [showCourierLog, setShowCourierLog] = useState(false);
 
@@ -50,12 +53,20 @@ export function TrackOrderView({ order, onBack, onAdvanceOrder }: TrackOrderView
     TRACK_STAGES.indexOf(order.status as (typeof TRACK_STAGES)[number])
   );
 
-  const headlineMap: Record<string, string> = {
-    'Order Placed': 'Your order is confirmed!',
-    Packed: 'Carefully packed by artisans!',
-    Shipped: 'Your order is on the way!',
-    Delivered: 'Delivered to your doorstep!',
-  };
+  const headlineMap: Record<string, string> =
+    lang === 'hi'
+      ? {
+          'Order Placed': 'आपका ऑर्डर कन्फर्म हो गया है!',
+          Packed: 'कारीगरों द्वारा सावधानीपूर्वक पैक किया गया!',
+          Shipped: 'आपका ऑर्डर रास्ते में है!',
+          Delivered: 'आपके दरवाज़े पर डिलीवर हो गया!',
+        }
+      : {
+          'Order Placed': 'Your order is confirmed!',
+          Packed: 'Carefully packed by artisans!',
+          Shipped: 'Your order is on the way!',
+          Delivered: 'Delivered to your doorstep!',
+        };
 
   async function handleRefreshStatus() {
     setAdvancing(true);
@@ -72,18 +83,18 @@ export function TrackOrderView({ order, onBack, onAdvanceOrder }: TrackOrderView
         <button
           type="button"
           onClick={onBack}
-          aria-label="Back"
+          aria-label={t.goBack}
           className="min-w-[44px] min-h-[44px] rounded-xl hover:bg-white/10 flex items-center justify-center transition-colors"
         >
           <ArrowLeft className="w-5 h-5" />
         </button>
-        <h1 className="text-lg font-semibold">Track Order</h1>
+        <h1 className="text-lg font-semibold">{t.trackOrderTitle}</h1>
         <button
           type="button"
           onClick={handleRefreshStatus}
           disabled={advancing || order.status === 'Delivered'}
-          title="Update courier stage"
-          aria-label="Update courier stage"
+          title={t.simulateNextMilestone}
+          aria-label={t.simulateNextMilestone}
           className="min-w-[44px] min-h-[44px] rounded-xl hover:bg-white/10 disabled:opacity-40 flex items-center justify-center transition-colors"
         >
           <RefreshCw className={`w-4 h-4 ${advancing ? 'animate-spin' : ''}`} />
@@ -112,7 +123,7 @@ export function TrackOrderView({ order, onBack, onAdvanceOrder }: TrackOrderView
                       completed ? 'text-[#1F1614] font-semibold' : 'text-[#8C746C]'
                     }`}
                   >
-                    {stage}
+                    {orderStatusLabel(stage)}
                   </span>
                 </div>
               );
@@ -125,14 +136,14 @@ export function TrackOrderView({ order, onBack, onAdvanceOrder }: TrackOrderView
         <div className="text-center space-y-2 py-2">
           <DeliveryTruckIllustration />
           <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#1F1614] pt-2">
-            {headlineMap[order.status] ?? 'Order update'}
+            {headlineMap[order.status] ?? orderStatusLabel(order.status)}
           </h2>
           <p className="text-sm text-[#5A423B]">
-            Expected delivery:{' '}
+            {t.expectedDelivery}{' '}
             <span className="font-semibold text-[#1F1614]">{order.expectedDelivery}</span>
           </p>
           <p className="text-xs text-[#76615A] tabular-nums">
-            Order {order.id} · {order.courierName} · Tracking {order.trackingCode}
+            {t.orderWord} {order.id} · {order.courierName} · {t.trackingWord} {order.trackingCode}
           </p>
         </div>
 
@@ -143,7 +154,7 @@ export function TrackOrderView({ order, onBack, onAdvanceOrder }: TrackOrderView
             onClick={() => setShowCourierLog((prev) => !prev)}
             className="flex-1 min-h-[48px] rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white font-semibold text-sm transition-colors"
           >
-            {showCourierLog ? 'Hide Courier Details' : 'Track with Courier'}
+            {showCourierLog ? t.hideCourierDetails : t.trackWithCourier}
           </button>
           {order.status !== 'Delivered' && (
             <button
@@ -152,19 +163,19 @@ export function TrackOrderView({ order, onBack, onAdvanceOrder }: TrackOrderView
               onClick={handleRefreshStatus}
               className="min-h-[48px] px-5 rounded-xl border border-[#DFD0C0] hover:bg-[#FAF4EC] text-sm font-semibold text-[#5A423B] transition-colors"
             >
-              {advancing ? 'Updating...' : 'Simulate Next Milestone'}
+              {advancing ? t.updating : t.simulateNextMilestone}
             </button>
           )}
         </div>
 
         {showCourierLog && (
           <div className="rounded-2xl bg-[#FAF4EC] border border-[#E7DACB] p-4 space-y-2.5 text-sm">
-            <p className="font-bold text-[#1F1614]">Shipment Summary</p>
+            <p className="font-bold text-[#1F1614]">{t.shipmentSummary}</p>
             <p className="text-xs text-[#5A423B]">
-              Delivering to: {order.shippingName} — {order.shippingAddress}
+              {t.deliveringTo} {order.shippingName} — {order.shippingAddress}
             </p>
             <p className="text-xs text-[#5A423B] tabular-nums">
-              Payment: {order.paymentMethod} · Total Paid: ₹{order.total.toLocaleString('en-IN')}
+              {t.paymentLabel} {order.paymentMethod} · {t.totalPaid} ₹{order.total.toLocaleString('en-IN')}
             </p>
             <div className="pt-2 border-t border-[#E7DACB] space-y-2">
               {order.items.map((item) => (
@@ -232,6 +243,7 @@ export function ProfileView({
   onOpenOrderTrack,
   onOpenWishlist,
 }: ProfileViewProps) {
+  const { t, orderStatusLabel } = useLanguage();
   const [editName, setEditName] = useState(user?.name ?? '');
   const [editPhoneDigits, setEditPhoneDigits] = useState(
     extractIndianMobileDigits(user?.phone ?? '')
@@ -273,9 +285,7 @@ export function ProfileView({
     if (trimmedDigits || user?.phone) {
       const parsed = normalizeIndianPhone(trimmedDigits);
       if (!parsed) {
-        setProfileError(
-          'Please enter a valid 10-digit Indian mobile number (starting with 6, 7, 8, or 9).'
-        );
+        setProfileError(t.invalidPhoneMsg);
         return;
       }
       normalizedPhone = parsed;
@@ -287,7 +297,7 @@ export function ProfileView({
         name: editName,
         ...(normalizedPhone ? { phone: normalizedPhone } : {}),
       });
-      setProfileMessage('Profile updated.');
+      setProfileMessage(t.profileUpdatedMsg);
     } catch (err) {
       setProfileError(err instanceof Error ? err.message : 'Failed to update profile.');
     } finally {
@@ -317,12 +327,12 @@ export function ProfileView({
   }
 
   const headerTitleMap: Record<ProfileSubView, string> = {
-    menu: 'My Profile',
-    'edit-profile': 'Edit Profile',
-    orders: 'My Orders',
-    addresses: 'My Addresses',
-    help: 'Help & Support',
-    about: 'About KalaKart',
+    menu: t.myProfile,
+    'edit-profile': t.editProfile,
+    orders: t.myOrders,
+    addresses: t.myAddresses,
+    help: t.helpAndSupport,
+    about: t.aboutKalakart,
   };
 
   function formatBalance(amount: number): string {
@@ -340,7 +350,7 @@ export function ProfileView({
           <button
             type="button"
             onClick={() => onChangeSubView('menu')}
-            aria-label="Back to profile"
+            aria-label={t.goBack}
             className="min-w-[44px] min-h-[44px] rounded-xl hover:bg-white/10 flex items-center justify-center transition-colors"
           >
             <ArrowLeft className="w-5 h-5" />
@@ -374,7 +384,7 @@ export function ProfileView({
                 <div className="flex items-center gap-1.5 text-xs sm:text-sm text-[#F3D8A4]">
                   <Phone className="w-3.5 h-3.5 shrink-0" />
                   <span className="tabular-nums truncate">
-                    {user.phone ? formatIndianPhoneDisplay(user.phone) : 'No phone number added'}
+                    {user.phone ? formatIndianPhoneDisplay(user.phone) : t.noPhoneAdded}
                   </span>
                 </div>
               </div>
@@ -385,7 +395,7 @@ export function ProfileView({
               <div className="min-w-0">
                 <div className="flex items-center gap-1 sm:gap-1.5 text-[10px] sm:text-xs font-medium text-[#F7E8D8]/80">
                   <Crown className="w-3.5 h-3.5 text-[#E6A82E] shrink-0" />
-                  <span className="truncate">VIP</span>
+                  <span className="truncate">{t.vipLabel}</span>
                 </div>
                 <p className="text-sm sm:text-xl font-bold text-white mt-1 tabular-nums truncate">
                   {user.vipLevel}
@@ -395,7 +405,7 @@ export function ProfileView({
               <div className="min-w-0 border-l border-white/15 pl-2.5 sm:pl-5">
                 <div className="flex items-center gap-1 sm:gap-1.5 text-[10px] sm:text-xs font-medium text-[#F7E8D8]/80">
                   <ShieldCheck className="w-3.5 h-3.5 text-[#86EFAC] shrink-0" />
-                  <span className="truncate">Credit Score</span>
+                  <span className="truncate">{t.creditScoreLabel}</span>
                 </div>
                 <div className="flex items-baseline gap-1 mt-1 tabular-nums">
                   <span className="text-sm sm:text-xl font-bold text-white">
@@ -408,7 +418,7 @@ export function ProfileView({
               <div className="min-w-0 border-l border-white/15 pl-2.5 sm:pl-5">
                 <div className="flex items-center gap-1 sm:gap-1.5 text-[10px] sm:text-xs font-medium text-[#F7E8D8]/80">
                   <Wallet className="w-3.5 h-3.5 text-[#F3D8A4] shrink-0" />
-                  <span className="truncate">Balance</span>
+                  <span className="truncate">{t.balanceLabel}</span>
                 </div>
                 <p className="text-sm sm:text-xl font-bold text-[#F3D8A4] mt-1 tabular-nums truncate">
                   ₹{formatBalance(user.balance)}
@@ -416,6 +426,13 @@ export function ProfileView({
               </div>
             </div>
           </section>
+
+          <div className="bg-white rounded-2xl border border-[#E7DACB] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs sm:text-sm font-medium text-[#5A423B]">
+              {t.languageLabel}
+            </span>
+            <LanguageSwitcher variant="surface" />
+          </div>
 
           {/* Clean Navigation Menu */}
           <section className="bg-white rounded-3xl border border-[#E7DACB] overflow-hidden divide-y divide-[#F2E7DA]">
@@ -435,7 +452,7 @@ export function ProfileView({
                   <Edit3 className="w-4 h-4 text-[#6B1A1E]" />
                 </div>
                 <span className="text-sm sm:text-base font-medium text-[#1F1614]">
-                  Edit Profile
+                  {t.editProfile}
                 </span>
               </div>
               <ChevronRight className="w-4 h-4 text-[#76615A]" />
@@ -451,7 +468,7 @@ export function ProfileView({
                   <ShoppingBag className="w-4 h-4 text-[#6B1A1E]" />
                 </div>
                 <span className="text-sm sm:text-base font-medium text-[#1F1614]">
-                  My Orders
+                  {t.myOrders}
                 </span>
               </div>
               <div className="flex items-center gap-2 text-xs text-[#76615A] tabular-nums">
@@ -470,7 +487,7 @@ export function ProfileView({
                   <Heart className="w-4 h-4 text-[#6B1A1E]" />
                 </div>
                 <span className="text-sm sm:text-base font-medium text-[#1F1614]">
-                  My Wishlist
+                  {t.myWishlist}
                 </span>
               </div>
               <div className="flex items-center gap-2 text-xs text-[#76615A] tabular-nums">
@@ -493,7 +510,7 @@ export function ProfileView({
                   <MapPin className="w-4 h-4 text-[#6B1A1E]" />
                 </div>
                 <span className="text-sm sm:text-base font-medium text-[#1F1614]">
-                  My Addresses
+                  {t.myAddresses}
                 </span>
               </div>
               <div className="flex items-center gap-2 text-xs text-[#76615A] tabular-nums">
@@ -512,7 +529,7 @@ export function ProfileView({
                   <HelpCircle className="w-4 h-4 text-[#6B1A1E]" />
                 </div>
                 <span className="text-sm sm:text-base font-medium text-[#1F1614]">
-                  Help &amp; Support
+                  {t.helpAndSupport}
                 </span>
               </div>
               <ChevronRight className="w-4 h-4 text-[#76615A]" />
@@ -528,7 +545,7 @@ export function ProfileView({
                   <Info className="w-4 h-4 text-[#6B1A1E]" />
                 </div>
                 <span className="text-sm sm:text-base font-medium text-[#1F1614]">
-                  About KalaKart
+                  {t.aboutKalakart}
                 </span>
               </div>
               <ChevronRight className="w-4 h-4 text-[#76615A]" />
@@ -543,7 +560,7 @@ export function ProfileView({
                 <div className="w-9 h-9 rounded-xl bg-[#FDF2F2] flex items-center justify-center">
                   <LogOut className="w-4 h-4 text-[#8A1C1C]" />
                 </div>
-                <span className="text-sm sm:text-base font-semibold">Sign Out</span>
+                <span className="text-sm sm:text-base font-semibold">{t.signOut}</span>
               </div>
             </button>
           </section>
@@ -570,7 +587,7 @@ export function ProfileView({
           )}
           <div>
             <label className="block text-xs font-semibold text-[#5A423B] mb-1.5">
-              Display Name
+              {t.displayName}
             </label>
             <input
               type="text"
@@ -584,7 +601,7 @@ export function ProfileView({
           {user.email && (
             <div>
               <label className="block text-xs font-semibold text-[#5A423B] mb-1.5">
-                Email Address (Google Account)
+                {t.emailGoogleAccount}
               </label>
               <div className="flex items-center gap-2 min-h-[44px] px-4 rounded-xl border border-[#EAE0D5] bg-[#F8F1E8] text-sm text-[#5A423B]">
                 <Mail className="w-4 h-4 text-[#6B1A1E] shrink-0" />
@@ -594,7 +611,7 @@ export function ProfileView({
           )}
           <div>
             <label className="block text-xs font-semibold text-[#5A423B] mb-1.5">
-              Phone Number{!user.phone ? ' (Optional)' : ''}
+              {t.phoneNumber}{!user.phone ? t.optionalTag : ''}
             </label>
             <div className="flex items-stretch rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] focus-within:ring-2 focus-within:ring-[#6B1A1E]/25 focus-within:border-[#6B1A1E] overflow-hidden">
               <div className="flex items-center gap-1.5 px-3 bg-[#F3E9DC] border-r border-[#DFD0C0] text-xs sm:text-sm font-semibold text-[#5A423B] shrink-0 tabular-nums select-none">
@@ -618,7 +635,7 @@ export function ProfileView({
             disabled={savingProfile}
             className="w-full sm:w-auto min-h-[46px] px-6 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-sm font-semibold transition-colors"
           >
-            {savingProfile ? 'Saving...' : 'Save Changes'}
+            {savingProfile ? t.saving : t.saveChanges}
           </button>
         </form>
       )}
@@ -629,10 +646,10 @@ export function ProfileView({
             <div className="bg-white rounded-3xl border border-[#E7DACB] p-10 text-center">
               <Package className="w-8 h-8 text-[#6B1A1E] mx-auto mb-3" />
               <p className="font-display text-2xl font-semibold text-[#1F1614]">
-                No orders yet
+                {t.noOrdersYetTitle}
               </p>
               <p className="text-sm text-[#76615A] mt-1">
-                Once you place an order, you can track its artisan packaging and courier delivery here.
+                {t.noOrdersYetDesc}
               </p>
             </div>
           ) : (
@@ -643,15 +660,15 @@ export function ProfileView({
               >
                 <div className="space-y-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-[#1F1614] tabular-nums">
-                    <span>Order {order.id}</span>
+                    <span>{t.orderWord} {order.id}</span>
                     <span className="text-[#8C746C]">·</span>
-                    <span className="text-[#6B1A1E]">{order.status}</span>
+                    <span className="text-[#6B1A1E]">{orderStatusLabel(order.status)}</span>
                   </div>
                   <p className="text-xs text-[#76615A]">
                     {order.items.map((i) => `${i.title} × ${i.quantity}`).join(', ')}
                   </p>
                   <p className="text-xs text-[#5A423B] tabular-nums">
-                    Total: ₹{order.total.toLocaleString('en-IN')} · Expected {order.expectedDelivery}
+                    {t.total}: ₹{order.total.toLocaleString('en-IN')} · {t.expectedLabel} {order.expectedDelivery}
                   </p>
                 </div>
                 <button
@@ -659,7 +676,7 @@ export function ProfileView({
                   onClick={() => onOpenOrderTrack(order)}
                   className="min-h-[44px] px-4 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
                 >
-                  Track Order
+                  {t.trackOrderTitle}
                 </button>
               </div>
             ))
@@ -678,7 +695,7 @@ export function ProfileView({
                 <p className="text-sm font-bold text-[#1F1614]">
                   {addr.recipientName} · {addr.label}{' '}
                   {addr.isDefault && (
-                    <span className="text-xs font-semibold text-[#6B1A1E]">(Default)</span>
+                    <span className="text-xs font-semibold text-[#6B1A1E]">{t.defaultBadge}</span>
                   )}
                 </p>
                 <p className="text-xs text-[#5A423B] mt-1">
@@ -697,13 +714,13 @@ export function ProfileView({
                     onClick={() => onSetDefaultAddress(addr.id)}
                     className="min-h-[38px] px-3 rounded-lg border border-[#E2D5C6] text-xs font-medium text-[#5A423B] hover:bg-[#FAF4EC]"
                   >
-                    Set Default
+                    {t.setDefault}
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => onDeleteAddress(addr.id)}
-                  aria-label="Delete address"
+                  aria-label="Delete"
                   className="min-w-[38px] min-h-[38px] rounded-lg hover:bg-[#FDF2F2] text-[#8A1C1C] flex items-center justify-center"
                 >
                   <Trash2 className="w-4 h-4" />
@@ -716,21 +733,21 @@ export function ProfileView({
             onSubmit={handleCreateAddress}
             className="bg-white rounded-2xl border border-[#E7DACB] p-5 space-y-3"
           >
-            <h2 className="text-sm font-bold text-[#1F1614]">Add Delivery Address</h2>
+            <h2 className="text-sm font-bold text-[#1F1614]">{t.addDeliveryAddress}</h2>
             <div className="grid sm:grid-cols-2 gap-3">
               <input
                 type="text"
                 required
                 value={newRecipient}
                 onChange={(e) => setNewRecipient(e.target.value)}
-                placeholder="Recipient name"
+                placeholder={t.recipientNamePlaceholder}
                 className="min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
               />
               <input
                 type="text"
                 value={newLabel}
                 onChange={(e) => setNewLabel(e.target.value)}
-                placeholder="Label (Home / Office)"
+                placeholder={t.labelHomeOfficePlaceholder}
                 className="min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
               />
             </div>
@@ -739,7 +756,7 @@ export function ProfileView({
               required
               value={newStreet}
               onChange={(e) => setNewStreet(e.target.value)}
-              placeholder="Street address"
+              placeholder={t.streetPlaceholder}
               className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
             />
             <div className="grid sm:grid-cols-3 gap-3">
@@ -748,7 +765,7 @@ export function ProfileView({
                 required
                 value={newCity}
                 onChange={(e) => setNewCity(e.target.value)}
-                placeholder="City"
+                placeholder={t.cityShortPlaceholder}
                 className="min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
               />
               <input
@@ -756,14 +773,14 @@ export function ProfileView({
                 required
                 value={newPostal}
                 onChange={(e) => setNewPostal(e.target.value)}
-                placeholder="Postal code"
+                placeholder={t.postalShortPlaceholder}
                 className="min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
               />
               <input
                 type="tel"
                 value={newPhone}
                 onChange={(e) => setNewPhone(e.target.value)}
-                placeholder="Phone"
+                placeholder={t.phoneShortPlaceholder}
                 className="min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
               />
             </div>
@@ -772,7 +789,7 @@ export function ProfileView({
               disabled={savingAddress}
               className="min-h-[44px] px-5 rounded-xl bg-[#6B1A1E] text-white text-xs font-semibold hover:bg-[#541216] transition-colors"
             >
-              {savingAddress ? 'Adding...' : 'Add Address'}
+              {savingAddress ? t.adding : t.addAddressBtn}
             </button>
           </form>
         </div>
@@ -780,15 +797,15 @@ export function ProfileView({
 
       {subView === 'help' && (
         <div className="bg-white rounded-3xl border border-[#E7DACB] p-6 space-y-4 text-sm text-[#4B3934] leading-relaxed">
-          <h2 className="font-bold text-base text-[#1F1614]">Care, Shipping &amp; Returns</h2>
+          <h2 className="font-bold text-base text-[#1F1614]">{t.careShippingTitle}</h2>
           <p>
-            <strong>Artisan Dispatch:</strong> All handcrafted pieces ship directly from verified artisan hubs in 2–4 business days with protective eco-packaging.
+            <strong>{t.artisanDispatchLabel}</strong> {t.artisanDispatchText}
           </p>
           <p>
-            <strong>Free Shipping:</strong> Complimentary shipping applies automatically on orders of ₹3,000 or more; a flat ₹99 fee applies below ₹3,000.
+            <strong>{t.freeShippingLabel}</strong> {t.freeShippingText}
           </p>
           <p>
-            <strong>Support Desk:</strong> Reach our craft concierge at{' '}
+            <strong>{t.supportDeskLabel}</strong> {t.supportDeskText}{' '}
             <span className="font-semibold text-[#6B1A1E]">care@kalakart.example</span>.
           </p>
         </div>
@@ -801,12 +818,12 @@ export function ProfileView({
               <KalaKartLotusLogo className="w-12 h-12" />
             </div>
             <h2 className="font-display text-4xl font-bold text-[#6B1A1E]">KalaKart</h2>
-            <p className="text-sm font-semibold text-[#5A181B]">Handmade in India</p>
+            <p className="text-sm font-semibold text-[#5A181B]">{t.handmadeInIndia}</p>
             <p className="text-lg font-display italic text-[#4B3934]">
-              Tradition in Your Hands
+              {t.aboutTagline}
             </p>
             <p className="text-xs sm:text-sm text-[#5A423B] max-w-md mx-auto pt-2 leading-relaxed">
-              Connecting collectors worldwide with regional artisan guilds preserving Kutch embroidery, Jaipur brassware, Molela terracotta, and Mithila folk painting.
+              {t.aboutDescription}
             </p>
           </div>
           <HeritageTajBackdrop />

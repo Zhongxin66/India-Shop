@@ -1,4 +1,5 @@
 import type { CategoryId, Product, SvgArtKey } from './shared/catalog';
+import type { CommissionPackageId } from './shared/commission';
 
 export interface User {
   id: string;
@@ -31,6 +32,28 @@ export interface CartItem {
 
 export interface WishlistEntry {
   productId: string;
+  createdAt: string;
+}
+
+export interface ConfirmedOrderItemSummary {
+  productId: string;
+  code: string;
+  title: string;
+  unitPrice: number;
+  quantity: number;
+  image?: string;
+  svgKey?: SvgArtKey;
+}
+
+export interface ConfirmedOrderRecord {
+  id: string;
+  packageId: CommissionPackageId;
+  packageTitle: string;
+  commissionPercent: number;
+  subtotal: number;
+  commissionEarned: number;
+  itemCount: number;
+  items: ConfirmedOrderItemSummary[];
   createdAt: string;
 }
 
@@ -137,3 +160,20 @@ export interface StaffAccessConfig {
   staffUsesEnvPasscode: boolean;
   allowSensitiveUserEdits: boolean;
 }
+
+export interface AdminCartItemSummary {
+  productId: string;
+  code: string;
+  title: string;
+  price: number;
+  quantity: number;
+  image?: string;
+  svgKey?: SvgArtKey;
+}
+
+export interface AdminCartOrderUserRecord {
+  user: AdminUserRecord;
+  cartItems: AdminCartItemSummary[];
+  history: ConfirmedOrderRecord[];
+}
+

@@ -54,6 +54,10 @@ service cloud.firestore {
       return status in ['active', 'frozen'];
     }
 
+    function isAllowedPackageId(packageId) {
+      return packageId in ['pkg1', 'pkg2', 'pkg3'];
+    }
+
     // Entity Validation Blueprints
     function isValidUserCloudProfile(data, userId) {
       return data.keys().hasAll([
@@ -210,6 +214,53 @@ service cloud.firestore {
         data.itemCount is int && data.itemCount >= 1 && data.itemCount <= 100 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidCommissionHistoryRecord(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'orderNumber',
+          'packageId',
+          'packageTitle',
+          'commissionPercent',
+          'subtotal',
+          'commissionEarned',
+          'itemCount',
+          'summaryTitle',
+          'leadProductId',
+          'leadProductCode',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'orderNumber',
+          'packageId',
+          'packageTitle',
+          'commissionPercent',
+          'subtotal',
+          'commissionEarned',
+          'itemCount',
+          'summaryTitle',
+          'leadProductId',
+          'leadProductCode',
+          'leadImage',
+          'leadSvgKey',
+          'createdAt'
+        ]) &&
+        data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId &&
+        data.orderNumber is string && data.orderNumber.size() >= 1 && data.orderNumber.size() <= 64 &&
+        data.packageId is string && isAllowedPackageId(data.packageId) &&
+        data.packageTitle is string && data.packageTitle.size() >= 1 && data.packageTitle.size() <= 60 &&
+        data.commissionPercent is number && data.commissionPercent >= 0 && data.commissionPercent <= 100 &&
+        data.subtotal is number && data.subtotal >= 0 &&
+        data.commissionEarned is number && data.commissionEarned >= 0 &&
+        data.itemCount is int && data.itemCount >= 1 && data.itemCount <= 100 &&
+        data.summaryTitle is string && data.summaryTitle.size() >= 1 && data.summaryTitle.size() <= 160 &&
+        data.leadProductId is string && isValidId(data.leadProductId) &&
+        data.leadProductCode is string && data.leadProductCode.size() >= 1 && data.leadProductCode.size() <= 40 &&
+        (!('leadImage' in data) || (data.leadImage is string && data.leadImage.size() <= 300)) &&
+        (!('leadSvgKey' in data) || (data.leadSvgKey is string && data.leadSvgKey.size() <= 32)) &&
+        data.createdAt is timestamp;
     }
 
     function isValidCatalogProduct(data) {
@@ -503,6 +554,28 @@ service cloud.firestore {
             isAdmin()
           );
         allow delete: if isValidId(userId) && isValidId(orderId) && isAdmin();
+      }
+
+      match /commissionHistory/{historyId} {
+        allow get: if isValidId(userId) && isValidId(historyId) && (isOwner(userId) || isAdmin());
+        allow list: if (isOwner(userId) && resource.data.ownerId == request.auth.uid) || (isAdmin() && resource.data.ownerId == userId);
+        allow create: if (isOwner(userId) || isAdmin()) &&
+          isValidId(userId) &&
+          isValidId(historyId) &&
+          isValidCommissionHistoryRecord(incoming(), userId) &&
+          incoming().createdAt == request.time;
+        allow update: if isValidCommissionHistoryRecord(incoming(), userId) &&
+          isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(historyId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().orderNumber == existing().orderNumber &&
+          incoming().subtotal == existing().subtotal &&
+          incoming().commissionEarned == existing().commissionEarned &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['itemCount', 'summaryTitle']) &&
+          isAdmin();
+        allow delete: if isValidId(userId) && isValidId(historyId) && isAdmin();
       }
     }
   }

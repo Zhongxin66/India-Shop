@@ -3,10 +3,12 @@ import type { CommissionPackageId } from '../shared/commission';
 import type {
   Address,
   AdminAddressRecord,
+  AdminCartOrderUserRecord,
   AdminRole,
   AdminUserRecord,
   AppNotification,
   CartItem,
+  ConfirmedOrderRecord,
   Order,
   StaffAccessConfig,
   TrackingPointPhoto,
@@ -245,14 +247,20 @@ export const api = {
     });
   },
 
+  getCommissionHistory() {
+    return apiRequest<{ history: ConfirmedOrderRecord[] }>('/api/auth/commission-history');
+  },
+
   claimCommission(items: CartItem[], packageId: CommissionPackageId = 'pkg1') {
-    return apiRequest<{ commissionEarned: number; commissionPercent: number; user: User }>(
-      '/api/auth/claim-commission',
-      {
-        method: 'POST',
-        body: JSON.stringify({ items, packageId }),
-      }
-    );
+    return apiRequest<{
+      commissionEarned: number;
+      commissionPercent: number;
+      user: User;
+      historyEntry: ConfirmedOrderRecord;
+    }>('/api/auth/claim-commission', {
+      method: 'POST',
+      body: JSON.stringify({ items, packageId }),
+    });
   },
 
   // Admin endpoints
@@ -452,17 +460,73 @@ export const api = {
     );
   },
 
+  adminGetCartOrders(q = '', searchBy: 'all' | 'phone' | 'email' = 'all') {
+    const params = new URLSearchParams();
+    if (q.trim()) params.set('q', q.trim());
+    if (searchBy !== 'all') params.set('searchBy', searchBy);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return apiRequest<{ users: AdminCartOrderUserRecord[] }>(
+      `/api/admin/cart-orders${qs}`,
+      {},
+      true
+    );
+  },
+
+  adminAdjustCartOrderHistory(
+    historyId: string,
+    payload: {
+      action: 'add' | 'reduce';
+      quantity: number;
+      productId?: string;
+    }
+  ) {
+    return apiRequest<{
+      historyEntry: ConfirmedOrderRecord;
+      user: AdminUserRecord | null;
+    }>(
+      `/api/admin/cart-orders/history/${encodeURIComponent(historyId)}/adjust`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+      true
+    );
+  },
+
+  adminCreateUserCartOrderHistory(
+    userId: string,
+    payload: {
+      productId?: string;
+      quantity: number;
+      packageId?: CommissionPackageId;
+    }
+  ) {
+    return apiRequest<{
+      historyEntry: ConfirmedOrderRecord;
+      user: AdminUserRecord | null;
+    }>(
+      `/api/admin/cart-orders/user/${encodeURIComponent(userId)}/history`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      true
+    );
+  },
+
   adminRestoreCloud(payload: {
     users: unknown[];
     addresses: unknown[];
     products: unknown[];
     trackingPhotos: unknown[];
+    commissionHistory?: unknown[];
   }) {
     return apiRequest<{
       restoredUsers: number;
       restoredAddresses: number;
       restoredProducts: number;
       restoredPhotos: number;
+      restoredHistory?: number;
     }>(
       '/api/admin/cloud/restore',
       {

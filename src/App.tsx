@@ -12,7 +12,6 @@ import {
 import { api, getAuthToken, setAuthToken } from './lib/api';
 import { auth } from './firebase';
 import {
-  clearCartInFirestore,
   deleteAddressFromFirestore,
   listPublicCloudProducts,
   loadUserCloudSnapshot,
@@ -20,11 +19,13 @@ import {
   syncAccountSnapshotToFirestore,
   syncAddressToFirestore,
   syncCartItemToFirestore,
+  syncCommissionHistoryToFirestore,
   syncOrderToFirestore,
   syncUserProfileToFirestore,
   syncWishlistItemToFirestore,
 } from './lib/firestoreSync';
 import { useFirebase } from './components/FirebaseProvider';
+import { useLanguage } from './lib/i18n';
 import { PRODUCTS, type Product } from './shared/catalog';
 import {
   COMMISSION_PACKAGES,
@@ -35,6 +36,7 @@ import type {
   Address,
   AppNotification,
   CartItem,
+  ConfirmedOrderRecord,
   HydratedCartItem,
   Order,
   ProfileSubView,
@@ -68,6 +70,7 @@ export default function App() {
   const [showNotifications, setShowNotifications] = useState(false);
 
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
+  const [confirmedHistory, setConfirmedHistory] = useState<ConfirmedOrderRecord[]>([]);
   const [wishlistEntries, setWishlistEntries] = useState<WishlistEntry[]>([]);
   const wishlistIds = wishlistEntries.map((entry) => entry.productId);
 
@@ -90,6 +93,7 @@ export default function App() {
   const [frozenAttentionTick, setFrozenAttentionTick] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const { firebaseUser, authReady, signOutFirebase } = useFirebase();
+  const { lang, t, productCopy, packageCopy, orderStatusLabel } = useLanguage();
 
   const isAccountFrozen = user?.accountStatus === 'frozen';
   const activeFirebaseUid =
@@ -98,11 +102,18 @@ export default function App() {
   const sessionRestoreAttemptedRef = useRef(false);
   const kk106ClickPendingRef = useRef(false);
   const redirectedToLoginRef = useRef(false);
+  const userBalanceRef = useRef<number | undefined>(undefined);
+  userBalanceRef.current = user?.balance;
+  const viewRef = useRef<ViewKey>(view);
+  viewRef.current = view;
 
-  async function syncCurrentUserStatus() {
+  async function syncCurrentUserStatus(forceHistoryRefresh = false) {
     if (!user) return;
     try {
       const me = await api.getProfile();
+      const balanceChanged =
+        userBalanceRef.current !== undefined && me.user.balance !== userBalanceRef.current;
+      userBalanceRef.current = me.user.balance;
       setUser((prev) => {
         if (!prev) return me.user;
         if (
@@ -118,6 +129,17 @@ export default function App() {
         }
         return me.user;
       });
+      if (
+        (forceHistoryRefresh || balanceChanged || viewRef.current === 'cart') &&
+        me.user.accountStatus !== 'frozen'
+      ) {
+        const [histRes, notifRes] = await Promise.all([
+          api.getCommissionHistory().catch(() => null),
+          api.getNotifications().catch(() => null),
+        ]);
+        if (histRes) setConfirmedHistory(histRes.history);
+        if (notifRes) setNotifications(notifRes.notifications);
+      }
     } catch (err) {
       const status = (err as Error & { status?: number })?.status;
       if (status === 401) {
@@ -136,7 +158,7 @@ export default function App() {
 
     if (prevStatus === 'frozen' && nextStatus === 'active') {
       void hydrateAccountData([], []).catch(() => {});
-      showToast('Your account is now active.');
+      showToast(t.accountActiveToast);
     }
   }, [user?.accountStatus]);
 
@@ -149,6 +171,12 @@ export default function App() {
   }, [isAccountFrozen]);
 
   useEffect(() => {
+    if (user?.id && view === 'cart') {
+      void syncCurrentUserStatus(true);
+    }
+  }, [user?.id, view]);
+
+  useEffect(() => {
     if (!user?.id) return;
     const currentUserId = user.id;
 
@@ -157,7 +185,7 @@ export default function App() {
       channel = new BroadcastChannel('kalakart-account-sync');
       channel.onmessage = (event) => {
         if (event.data?.userId === currentUserId) {
-          void syncCurrentUserStatus();
+          void syncCurrentUserStatus(Boolean(event.data?.commissionHistoryUpdated));
         }
       };
     } catch {
@@ -166,7 +194,7 @@ export default function App() {
 
     const onFocusOrVisible = () => {
       if (document.visibilityState === 'visible') {
-        void syncCurrentUserStatus();
+        void syncCurrentUserStatus(true);
       }
     };
 
@@ -212,7 +240,11 @@ export default function App() {
 
     function redirectGuestToLogin(e: Event) {
       const target = e.target as HTMLElement | null;
-      if (target && target.closest('[data-auth-panel="true"]')) {
+      if (
+        target &&
+        (target.closest('[data-auth-panel="true"]') ||
+          target.closest('[data-language-switcher="true"]'))
+      ) {
         return;
       }
       e.preventDefault();
@@ -316,16 +348,18 @@ export default function App() {
       await api.toggleWishlist(pid).catch(() => {});
     }
 
-    const [wishRes, addrRes, ordRes, notifRes] = await Promise.all([
+    const [wishRes, addrRes, ordRes, notifRes, histRes] = await Promise.all([
       api.getWishlist(),
       api.getAddresses(),
       api.getOrders(),
       api.getNotifications(),
+      api.getCommissionHistory().catch(() => ({ history: [] })),
     ]);
 
     let finalWishlist = wishRes.items;
     let finalAddresses = addrRes.addresses;
     let finalOrders = ordRes.orders;
+    let finalConfirmedHistory = histRes.history;
 
     const cloudUid =
       firebaseUidOverride ??
@@ -337,7 +371,8 @@ export default function App() {
       (finalAddresses.length === 0 ||
         finalWishlist.length === 0 ||
         syncedCart.length === 0 ||
-        finalOrders.length === 0)
+        finalOrders.length === 0 ||
+        finalConfirmedHistory.length === 0)
     ) {
       const cloud = await loadUserCloudSnapshot(cloudUid).catch(() => null);
       if (cloud) {
@@ -389,6 +424,10 @@ export default function App() {
         if (finalOrders.length === 0 && cloud.orders.length > 0) {
           finalOrders = cloud.orders;
         }
+
+        if (finalConfirmedHistory.length === 0 && cloud.commissionHistory.length > 0) {
+          finalConfirmedHistory = cloud.commissionHistory;
+        }
       }
     }
 
@@ -396,6 +435,7 @@ export default function App() {
     setWishlistEntries(finalWishlist);
     setAddresses(finalAddresses);
     setOrders(finalOrders);
+    setConfirmedHistory(finalConfirmedHistory);
     setNotifications(notifRes.notifications);
   }
 
@@ -461,6 +501,7 @@ export default function App() {
       wishlist: wishlistEntries,
       cart: cartItems,
       orders,
+      commissionHistory: confirmedHistory,
     });
 
     const unsubscribe = subscribeUserCloudActivity(activeFirebaseUid);
@@ -488,7 +529,7 @@ export default function App() {
       guestWishlist,
       auth.currentUser?.emailVerified ? auth.currentUser.uid : activeFirebaseUid
     );
-    showToast(`Welcome back, ${loggedInUser.name}!`);
+    showToast(lang === 'hi' ? `वापसी पर स्वागत है, ${loggedInUser.name}!` : `Welcome back, ${loggedInUser.name}!`);
 
     if (pendingCheckoutAfterAuth) {
       setPendingCheckoutAfterAuth(false);
@@ -508,10 +549,11 @@ export default function App() {
     setActiveOrder(null);
     setNotifications([]);
     setCartItems([]);
+    setConfirmedHistory([]);
     setWishlistEntries([]);
     setProfileSubView('menu');
     void signOutFirebase().catch(() => {});
-    showToast('Signed out.');
+    showToast(t.signedOutToast);
   }
 
   function navigateTo(nextView: ViewKey) {
@@ -552,14 +594,14 @@ export default function App() {
           ? prev.filter((item) => item.productId !== productId)
           : [{ productId, createdAt: new Date().toISOString() }, ...prev]
       );
-      showToast(exists ? 'Removed from wishlist history' : 'Saved to wishlist history');
+      showToast(exists ? t.removedFromWishlistToast : t.savedToWishlistToast);
       return;
     }
 
     try {
       const res = await api.toggleWishlist(productId);
       setWishlistEntries(res.items);
-      showToast(res.wishlisted ? 'Saved to wishlist history' : 'Removed from wishlist history');
+      showToast(res.wishlisted ? t.savedToWishlistToast : t.removedFromWishlistToast);
       if (activeFirebaseUid) {
         void syncWishlistItemToFirestore(activeFirebaseUid, productId, res.wishlisted).catch(
           () => {}
@@ -572,7 +614,7 @@ export default function App() {
         if (retried) {
           setWishlistEntries(retried.items);
           showToast(
-            retried.wishlisted ? 'Saved to wishlist history' : 'Removed from wishlist history'
+            retried.wishlisted ? t.savedToWishlistToast : t.removedFromWishlistToast
           );
           if (activeFirebaseUid) {
             void syncWishlistItemToFirestore(
@@ -595,14 +637,14 @@ export default function App() {
         { productId, createdAt: now },
         ...prev.filter((item) => item.productId !== productId),
       ]);
-      showToast('Added to wishlist history');
+      showToast(t.addedToWishlistToast);
       return;
     }
 
     try {
       const res = await api.addToWishlist(productId);
       setWishlistEntries(res.items);
-      showToast('Added to wishlist history');
+      showToast(t.addedToWishlistToast);
       if (activeFirebaseUid) {
         void syncWishlistItemToFirestore(activeFirebaseUid, productId, true).catch(() => {});
       }
@@ -612,7 +654,7 @@ export default function App() {
         const retried = await api.addToWishlist(productId).catch(() => null);
         if (retried) {
           setWishlistEntries(retried.items);
-          showToast('Added to wishlist history');
+          showToast(t.addedToWishlistToast);
           if (activeFirebaseUid) {
             void syncWishlistItemToFirestore(activeFirebaseUid, productId, true).catch(() => {});
           }
@@ -643,6 +685,12 @@ export default function App() {
     const existingQty = cartItems.find((i) => i.productId === product.id)?.quantity ?? 0;
     const nextQty = Math.min(50, existingQty + safeQuantity);
 
+    const localizedProductTitle = productCopy(product).title;
+    const addedCartMsg =
+      lang === 'hi'
+        ? `${localizedProductTitle} कार्ट में जोड़ा गया`
+        : `Added ${localizedProductTitle} to cart`;
+
     const applyGuestCartAdd = () => {
       setCartItems((prev) => {
         const current = prev.find((i) => i.productId === product.id)?.quantity ?? 0;
@@ -655,7 +703,7 @@ export default function App() {
         }
         return [...prev, { productId: product.id, quantity: updatedQty }];
       });
-      showToast(`Added ${product.title} to cart`);
+      showToast(addedCartMsg);
       if (redirectToCart) {
         navigateTo('cart');
       }
@@ -669,7 +717,7 @@ export default function App() {
     try {
       const res = await api.setCartItem(product.id, nextQty);
       setCartItems(res.items);
-      showToast(`Added ${product.title} to cart`);
+      showToast(addedCartMsg);
       if (redirectToCart) {
         navigateTo('cart');
       }
@@ -685,7 +733,7 @@ export default function App() {
           try {
             const retried = await api.setCartItem(product.id, nextQty);
             setCartItems(retried.items);
-            showToast(`Added ${product.title} to cart`);
+            showToast(addedCartMsg);
             if (redirectToCart) {
               navigateTo('cart');
             }
@@ -740,24 +788,6 @@ export default function App() {
     }
   }
 
-  async function handleClearCart() {
-    if (!user) {
-      setCartItems([]);
-      showToast('Cart cleared');
-      return;
-    }
-    try {
-      await api.clearCart();
-    } catch {
-      // clear UI even if session expired on server restart
-    }
-    setCartItems([]);
-    showToast('Cart cleared');
-    if (activeFirebaseUid) {
-      void clearCartInFirestore(activeFirebaseUid).catch(() => {});
-    }
-  }
-
   async function refreshBalanceAndGet(): Promise<number> {
     if (!user) return 0;
     try {
@@ -789,9 +819,9 @@ export default function App() {
       );
       const latestBalance = await refreshBalanceAndGet();
       if (latestBalance < productSubtotal) {
-        setPackageModalError('Not enough balance');
-        setCartOrderError('Not enough balance');
-        showToast('Not enough balance');
+        setPackageModalError(t.notEnoughBalanceToast);
+        setCartOrderError(t.notEnoughBalanceToast);
+        showToast(t.notEnoughBalanceToast);
         return;
       }
       setShowPackageSelectModal(false);
@@ -817,7 +847,7 @@ export default function App() {
     if (activeFirebaseUid) {
       await syncAddressToFirestore(activeFirebaseUid, res.address);
     }
-    showToast('Delivery address saved');
+    showToast(t.deliveryAddressSavedToast);
     return res.address;
   }
 
@@ -830,7 +860,7 @@ export default function App() {
         await syncAddressToFirestore(activeFirebaseUid, addr);
       }
     }
-    showToast('Default address updated');
+    showToast(t.defaultAddressUpdatedToast);
   }
 
   async function handleDeleteAddress(id: string) {
@@ -840,7 +870,7 @@ export default function App() {
     if (activeFirebaseUid) {
       await deleteAddressFromFirestore(activeFirebaseUid, id);
     }
-    showToast('Address removed');
+    showToast(t.addressRemovedToast);
   }
 
   async function handleUpdateProfile(payload: {
@@ -853,7 +883,7 @@ export default function App() {
     if (activeFirebaseUid) {
       await syncUserProfileToFirestore(activeFirebaseUid, res.user);
     }
-    showToast('Profile saved');
+    showToast(t.profileSavedToast);
   }
 
   async function handlePlaceOrder(payload: {
@@ -875,7 +905,11 @@ export default function App() {
     const notifRes = await api.getNotifications();
     setNotifications(notifRes.notifications);
     setView('track-order');
-    showToast(`Order ${res.order.id} placed!`);
+    showToast(
+      lang === 'hi'
+        ? `ऑर्डर ${res.order.id} दर्ज हो गया!`
+        : `Order ${res.order.id} placed!`
+    );
   }
 
   async function handleAdvanceOrder(orderId: string) {
@@ -885,7 +919,12 @@ export default function App() {
     if (activeFirebaseUid) {
       await syncOrderToFirestore(activeFirebaseUid, res.order);
     }
-    showToast(`Order status updated to ${res.order.status}`);
+    const localizedStatus = orderStatusLabel(res.order.status);
+    showToast(
+      lang === 'hi'
+        ? `ऑर्डर स्थिति अपडेट हुई: ${localizedStatus}`
+        : `Order status updated to ${localizedStatus}`
+    );
   }
 
   async function handleOpenNotifications() {
@@ -924,7 +963,7 @@ export default function App() {
                   : 'border-transparent hover:text-[#1F1614]'
               }`}
             >
-              Home
+              {t.navHome}
             </button>
             <button
               type="button"
@@ -935,7 +974,7 @@ export default function App() {
                   : 'border-transparent hover:text-[#1F1614]'
               }`}
             >
-              Categories
+              {t.navCategories}
             </button>
             <button
               type="button"
@@ -946,7 +985,7 @@ export default function App() {
                   : 'border-transparent hover:text-[#1F1614]'
               }`}
             >
-              Wishlist
+              {t.navWishlist}
             </button>
             <button
               type="button"
@@ -957,7 +996,7 @@ export default function App() {
                   : 'border-transparent hover:text-[#1F1614]'
               }`}
             >
-              Cart ({cartCount})
+              {t.navCart} ({cartCount})
             </button>
           </nav>
 
@@ -980,7 +1019,7 @@ export default function App() {
                 onClick={() => setAuthModalOpen(true)}
                 className="min-h-[40px] px-4 py-2 rounded-lg bg-[#6B1A1E] hover:bg-[#541216] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
               >
-                Sign In
+                {t.signIn}
               </button>
             )}
           </div>
@@ -1049,10 +1088,11 @@ export default function App() {
         {view === 'cart' && (
           <CartView
             items={hydratedCart}
+            products={products}
+            confirmedHistory={confirmedHistory}
             orderError={cartOrderError}
             confirmingOrder={confirmingOrder}
             onUpdateQuantity={handleUpdateCartQuantity}
-            onClearCart={handleClearCart}
             onConfirmOrder={handleConfirmOrder}
             onProceedToCheckout={handleProceedToCheckout}
             onContinueShopping={() => navigateTo('home')}
@@ -1113,7 +1153,7 @@ export default function App() {
           <div className="flex items-center gap-2">
             <span className="font-display text-lg font-bold text-[#6B1A1E]">KalaKart</span>
             <span>·</span>
-            <span>Handmade in India · Tradition in Your Hands</span>
+            <span>{t.footerTagline}</span>
           </div>
           <div className="flex items-center gap-6">
             <button
@@ -1124,7 +1164,7 @@ export default function App() {
               }}
               className="hover:text-[#1F1614]"
             >
-              About Us
+              {t.aboutUs}
             </button>
             <button
               type="button"
@@ -1134,9 +1174,9 @@ export default function App() {
               }}
               className="hover:text-[#1F1614]"
             >
-              Shipping &amp; Care
+              {t.shippingAndCare}
             </button>
-            <span>© 2026 KalaKart Artisan Guilds</span>
+            <span>{t.footerCopyright}</span>
           </div>
         </div>
       </footer>
@@ -1155,7 +1195,7 @@ export default function App() {
             }`}
           >
             <Home className="w-5 h-5" />
-            <span>Home</span>
+            <span>{t.navHome}</span>
           </button>
 
           <button
@@ -1166,7 +1206,7 @@ export default function App() {
             }`}
           >
             <Grid2x2 className="w-5 h-5" />
-            <span>Categories</span>
+            <span>{t.navCategories}</span>
           </button>
 
           <button
@@ -1186,7 +1226,7 @@ export default function App() {
                 </span>
               )}
             </div>
-            <span>Cart</span>
+            <span>{t.navCart}</span>
           </button>
 
           <button
@@ -1197,7 +1237,7 @@ export default function App() {
             }`}
           >
             <Heart className="w-5 h-5" />
-            <span>Wishlist</span>
+            <span>{t.navWishlist}</span>
           </button>
 
           <button
@@ -1213,7 +1253,7 @@ export default function App() {
             }`}
           >
             <UserIcon className="w-5 h-5" />
-            <span>Profile</span>
+            <span>{t.navProfile}</span>
           </button>
         </div>
       </nav>
@@ -1260,12 +1300,12 @@ export default function App() {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Bell className="w-5 h-5 text-[#6B1A1E]" />
-                <h2 className="font-bold text-base text-[#1F1614]">Notifications</h2>
+                <h2 className="font-bold text-base text-[#1F1614]">{t.notificationsTitle}</h2>
               </div>
               <button
                 type="button"
                 onClick={() => setShowNotifications(false)}
-                aria-label="Close notifications"
+                aria-label={t.close}
                 className="min-w-[40px] min-h-[40px] rounded-xl hover:bg-[#FAF4EC] flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
@@ -1274,10 +1314,10 @@ export default function App() {
 
             {!user ? (
               <p className="text-sm text-[#76615A] py-4">
-                Sign in to receive live order confirmations and artisan dispatch alerts.
+                {t.notificationsSignInPrompt}
               </p>
             ) : notifications.length === 0 ? (
-              <p className="text-sm text-[#76615A] py-4">No notifications yet.</p>
+              <p className="text-sm text-[#76615A] py-4">{t.notificationsEmpty}</p>
             ) : (
               <div className="space-y-3 max-h-80 overflow-y-auto">
                 {notifications.map((n) => (
@@ -1334,14 +1374,24 @@ export default function App() {
                     activeCommissionPackage.id
                   );
                   setUser(res.user);
-                  setCartItems([]);
-                  if (activeFirebaseUid) {
-                    void clearCartInFirestore(activeFirebaseUid).catch(() => {});
+                  if (res.historyEntry) {
+                    setConfirmedHistory((prev) => [
+                      res.historyEntry,
+                      ...prev.filter((entry) => entry.id !== res.historyEntry.id),
+                    ]);
+                  }
+                  if (activeFirebaseUid && res.historyEntry) {
+                    void syncCommissionHistoryToFirestore(
+                      activeFirebaseUid,
+                      res.historyEntry
+                    ).catch(() => {});
                   }
                   const notifRes = await api.getNotifications();
                   setNotifications(notifRes.notifications);
                   showToast(
-                    `Order confirmed (${activeCommissionPackage.percent}%)! ₹${res.commissionEarned.toLocaleString('en-IN')} added to your balance.`
+                    lang === 'hi'
+                      ? `ऑर्डर कन्फर्म (${activeCommissionPackage.percent}%)! ₹${res.commissionEarned.toLocaleString('en-IN')} आपके बैलेंस में जोड़ा गया।`
+                      : `Order confirmed (${activeCommissionPackage.percent}%)! ₹${res.commissionEarned.toLocaleString('en-IN')} added to your balance.`
                   );
                 } catch (err) {
                   const message =
@@ -1350,9 +1400,36 @@ export default function App() {
                   showToast(message);
                 }
               } else {
-                await handleClearCart();
+                const subtotal = hydratedCart.reduce(
+                  (sum, item) => sum + item.product.price * item.quantity,
+                  0
+                );
+                const commissionEarned =
+                  Math.round(subtotal * activeCommissionPackage.rate * 100) / 100;
+                const localEntry: ConfirmedOrderRecord = {
+                  id: `CM-${Date.now()}`,
+                  packageId: activeCommissionPackage.id,
+                  packageTitle: packageCopy(activeCommissionPackage).title,
+                  commissionPercent: activeCommissionPackage.percent,
+                  subtotal,
+                  commissionEarned,
+                  itemCount: hydratedCart.reduce((sum, item) => sum + item.quantity, 0),
+                  createdAt: new Date().toISOString(),
+                  items: hydratedCart.map(({ product, quantity }) => ({
+                    productId: product.id,
+                    code: product.code,
+                    title: productCopy(product).title,
+                    unitPrice: product.price,
+                    quantity,
+                    image: product.image,
+                    svgKey: product.svgKey,
+                  })),
+                };
+                setConfirmedHistory((prev) => [localEntry, ...prev]);
                 showToast(
-                  `Order confirmed! ${activeCommissionPackage.percent}% commission earned.`
+                  lang === 'hi'
+                    ? `ऑर्डर कन्फर्म हुआ! ${activeCommissionPackage.percent}% कमीशन अर्जित।`
+                    : `Order confirmed! ${activeCommissionPackage.percent}% commission earned.`
                 );
               }
             }}
@@ -1384,17 +1461,17 @@ export default function App() {
                     id="frozen-account-title"
                     className="font-display text-xl font-bold text-[#9B1C1C]"
                   >
-                    Account Frozen
+                    {t.accountFrozenTitle}
                   </h2>
                   <p className="text-xs font-medium text-[#76615A] mt-0.5">
-                    Restricted by Administrator
+                    {t.restrictedByAdmin}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setFrozenModalOpen(false)}
-                aria-label="Dismiss frozen notice"
+                aria-label={t.close}
                 className="min-w-[36px] min-h-[36px] rounded-xl hover:bg-[#FAF4EC] flex items-center justify-center text-[#5A423B]"
               >
                 <X className="w-4 h-4" />
@@ -1406,7 +1483,7 @@ export default function App() {
                 id="frozen-account-desc"
                 className="text-sm font-medium text-[#7B1717] leading-relaxed"
               >
-                Account has been frozen due to wrong and duplicate order from sale data record, Please contact customer service.
+                {t.accountFrozenDesc}
               </p>
             </div>
 
@@ -1415,7 +1492,7 @@ export default function App() {
               onClick={() => setFrozenModalOpen(false)}
               className="w-full min-h-[46px] rounded-xl bg-[#9B1C1C] hover:bg-[#7B1717] text-white text-sm font-semibold transition-colors"
             >
-              OK
+              {t.okBtn}
             </button>
           </div>
         </div>
