@@ -10,6 +10,7 @@ import type {
   CartItem,
   ConfirmedOrderRecord,
   Order,
+  OrderOutcomeMode,
   StaffAccessConfig,
   TrackingPointPhoto,
   User,
@@ -237,6 +238,17 @@ export const api = {
     );
   },
 
+  lookupDeliveryTracking(deliveryId: string) {
+    const params = new URLSearchParams({ deliveryId: deliveryId.trim() });
+    return apiRequest<{
+      deliveryId: string;
+      photo: TrackingPointPhoto | null;
+      photos: TrackingPointPhoto[];
+      order: Order | null;
+      address?: Address | null;
+    }>(`/api/tracking/lookup?${params.toString()}`);
+  },
+
   getNotifications() {
     return apiRequest<{ notifications: AppNotification[] }>('/api/notifications');
   },
@@ -255,6 +267,9 @@ export const api = {
     return apiRequest<{
       commissionEarned: number;
       commissionPercent: number;
+      orderOutcomeMode?: OrderOutcomeMode;
+      outcome?: OrderOutcomeMode;
+      balanceDelta?: number;
       user: User;
       historyEntry: ConfirmedOrderRecord;
     }>('/api/auth/claim-commission', {
@@ -335,6 +350,7 @@ export const api = {
       vipLevel: string;
       creditScore: number;
       accountStatus?: 'active' | 'frozen';
+      orderOutcomeMode?: OrderOutcomeMode;
       balanceAction?: 'add' | 'deduct';
       balanceAmount?: number;
       newPassword?: string;
@@ -345,6 +361,17 @@ export const api = {
       {
         method: 'PATCH',
         body: JSON.stringify(payload),
+      },
+      true
+    );
+  },
+
+  adminSetUserOrderOutcome(id: string, orderOutcomeMode: OrderOutcomeMode) {
+    return apiRequest<{ user: AdminUserRecord }>(
+      `/api/admin/users/${encodeURIComponent(id)}/order-outcome`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ orderOutcomeMode }),
       },
       true
     );

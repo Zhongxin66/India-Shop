@@ -21,6 +21,7 @@ import {
   fetchUserCloudProfileWithIdToken,
   verifyFirebaseIdToken,
 } from './server/firebaseAdmin.ts';
+import { generateTrackingRouteMapSvg } from './server/trackingMap.ts';
 import { CATEGORIES, calculateShipping } from './src/shared/catalog.ts';
 import { normalizeIndianPhone } from './src/shared/phone.ts';
 import { getCommissionPackage } from './src/shared/commission.ts';
@@ -81,6 +82,17 @@ function formatExpectedDelivery(daysFromNow: number): string {
     day: 'numeric',
     year: 'numeric',
   });
+}
+
+function generateUniqueAddressDeliveryId(): string {
+  for (let i = 0; i < 8; i += 1) {
+    const candidate = `BD-${crypto.randomInt(1000000, 9999999)}`;
+    const existing = db
+      .prepare('SELECT id FROM addresses WHERE delivery_id = ?')
+      .get(candidate);
+    if (!existing) return candidate;
+  }
+  return `BD-${crypto.randomInt(1000000, 9999999)}${crypto.randomInt(10, 99)}`;
 }
 
 // Admin routes
@@ -208,6 +220,7 @@ app.post('/api/auth/register', (req, res) => {
       creditScore: 100,
       balance: 0,
       accountStatus: 'active',
+      orderOutcomeMode: 'win',
       createdAt: now,
     },
   });
@@ -227,7 +240,7 @@ app.post('/api/auth/login', (req, res) => {
 
   const row = db
     .prepare(
-      `SELECT id, name, email, phone, password_hash, default_payment_method, vip_level, credit_score, balance, account_status, created_at
+      `SELECT id, name, email, phone, password_hash, default_payment_method, vip_level, credit_score, balance, account_status, order_outcome_mode, created_at
        FROM users WHERE phone = ?`
     )
     .get(normalizedPhone) as
@@ -242,6 +255,7 @@ app.post('/api/auth/login', (req, res) => {
         credit_score: number;
         balance: number;
         account_status: string;
+        order_outcome_mode: string;
         created_at: string;
       }
     | undefined;
@@ -252,6 +266,7 @@ app.post('/api/auth/login', (req, res) => {
   }
 
   const accountStatus = row.account_status === 'frozen' ? 'frozen' : 'active';
+  const orderOutcomeMode = row.order_outcome_mode === 'lose' ? 'lose' : 'win';
   const token = signAuthToken(row.id, row.phone);
   res.json({
     token,
@@ -265,6 +280,7 @@ app.post('/api/auth/login', (req, res) => {
       creditScore: typeof row.credit_score === 'number' ? row.credit_score : 100,
       balance: typeof row.balance === 'number' ? row.balance : 0,
       accountStatus,
+      orderOutcomeMode,
       createdAt: row.created_at,
     },
   });
@@ -303,7 +319,7 @@ app.post('/api/auth/firebase', async (req, res) => {
 
   let row = db
     .prepare(
-      `SELECT id, name, email, phone, default_payment_method, vip_level, credit_score, balance, account_status, created_at
+      `SELECT id, name, email, phone, default_payment_method, vip_level, credit_score, balance, account_status, order_outcome_mode, created_at
        FROM users WHERE firebase_uid = ?`
     )
     .get(firebaseUid) as
@@ -317,6 +333,7 @@ app.post('/api/auth/firebase', async (req, res) => {
         credit_score: number;
         balance: number;
         account_status: string;
+        order_outcome_mode: string;
         created_at: string;
       }
     | undefined;
@@ -392,12 +409,14 @@ app.post('/api/auth/firebase', async (req, res) => {
     const resolvedCreditScore = cloudProfile?.creditScore ?? 100;
     const resolvedBalance = cloudProfile?.balance ?? 0;
     const resolvedAccountStatus = cloudProfile?.accountStatus ?? 'active';
+    const resolvedOrderOutcomeMode =
+      cloudProfile?.orderOutcomeMode === 'lose' ? 'lose' : 'win';
 
     db.prepare(
       `INSERT INTO users (
         id, name, email, phone, password_hash, default_payment_method,
-        vip_level, credit_score, balance, account_status, firebase_uid, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        vip_level, credit_score, balance, account_status, order_outcome_mode, firebase_uid, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       candidateUserId,
       resolvedName,
@@ -409,6 +428,7 @@ app.post('/api/auth/firebase', async (req, res) => {
       resolvedCreditScore,
       resolvedBalance,
       resolvedAccountStatus,
+      resolvedOrderOutcomeMode,
       firebaseUid,
       resolvedCreatedAt
     );
@@ -439,6 +459,7 @@ app.post('/api/auth/firebase', async (req, res) => {
         creditScore: resolvedCreditScore,
         balance: resolvedBalance,
         accountStatus: resolvedAccountStatus,
+        orderOutcomeMode: resolvedOrderOutcomeMode,
         createdAt: resolvedCreatedAt,
       },
     });
@@ -451,6 +472,7 @@ app.post('/api/auth/firebase', async (req, res) => {
   }
 
   const accountStatus = row.account_status === 'frozen' ? 'frozen' : 'active';
+  const orderOutcomeMode = row.order_outcome_mode === 'lose' ? 'lose' : 'win';
   const token = signAuthToken(row.id, row.phone);
   res.json({
     token,
@@ -464,6 +486,7 @@ app.post('/api/auth/firebase', async (req, res) => {
       creditScore: typeof row.credit_score === 'number' ? row.credit_score : 100,
       balance: typeof row.balance === 'number' ? row.balance : 0,
       accountStatus,
+      orderOutcomeMode,
       createdAt: row.created_at,
     },
   });
@@ -551,6 +574,7 @@ function mapCommissionOrderRows(userId: string, singleId?: string) {
     subtotal: number;
     commission_earned: number;
     item_count: number;
+    outcome?: string;
     created_at: string;
   }>;
 
@@ -568,6 +592,9 @@ function mapCommissionOrderRows(userId: string, singleId?: string) {
       quantity: number;
     }>;
 
+    const outcome: 'win' | 'lose' =
+      row.outcome === 'lose' || row.commission_earned < 0 ? 'lose' : 'win';
+
     return {
       id: row.id,
       packageId: row.package_id,
@@ -576,6 +603,7 @@ function mapCommissionOrderRows(userId: string, singleId?: string) {
       subtotal: row.subtotal,
       commissionEarned: row.commission_earned,
       itemCount: row.item_count,
+      outcome,
       createdAt: row.created_at,
       items: items.map((item) => {
         const product = getProductFromDb(item.product_id);
@@ -644,20 +672,28 @@ app.post('/api/auth/claim-commission', requireAuth, (req: AuthedRequest, res) =>
   }
 
   const userRow = db
-    .prepare('SELECT balance FROM users WHERE id = ?')
-    .get(userId) as { balance: number } | undefined;
+    .prepare('SELECT balance, order_outcome_mode FROM users WHERE id = ?')
+    .get(userId) as { balance: number; order_outcome_mode?: string } | undefined;
   const currentBalance =
     typeof userRow?.balance === 'number' && Number.isFinite(userRow.balance)
       ? userRow.balance
       : 0;
+  const orderOutcomeMode: 'win' | 'lose' =
+    userRow?.order_outcome_mode === 'lose' ? 'lose' : 'win';
 
-  if (currentBalance < subtotal) {
+  if (orderOutcomeMode === 'win' && currentBalance < subtotal) {
     res.status(400).json({ error: 'Not enough balance' });
     return;
   }
 
-  const commissionEarned = Math.round(subtotal * selectedPackage.rate * 100) / 100;
-  const nextBalance = Math.round((currentBalance + commissionEarned) * 100) / 100;
+  const commissionEarned =
+    orderOutcomeMode === 'lose'
+      ? -Math.round(subtotal * 100) / 100
+      : Math.round(subtotal * selectedPackage.rate * 100) / 100;
+  const nextBalance = Math.max(
+    -10000000,
+    Math.min(10000000, Math.round((currentBalance + commissionEarned) * 100) / 100)
+  );
   const now = new Date().toISOString();
   const historyId = `CM-${crypto.randomInt(100000, 999999)}-${Date.now().toString().slice(-4)}`;
 
@@ -665,8 +701,8 @@ app.post('/api/auth/claim-commission', requireAuth, (req: AuthedRequest, res) =>
   db.prepare(
     `INSERT INTO commission_orders (
       id, user_id, package_id, package_title, commission_percent,
-      subtotal, commission_earned, item_count, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      subtotal, commission_earned, item_count, outcome, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     historyId,
     userId,
@@ -676,6 +712,7 @@ app.post('/api/auth/claim-commission', requireAuth, (req: AuthedRequest, res) =>
     subtotal,
     commissionEarned,
     itemCount,
+    orderOutcomeMode,
     now
   );
 
@@ -695,25 +732,32 @@ app.post('/api/auth/claim-commission', requireAuth, (req: AuthedRequest, res) =>
     );
   }
 
+  const notificationTitle =
+    orderOutcomeMode === 'lose'
+      ? `Order Amount Deducted (${selectedPackage.title})`
+      : `${selectedPackage.percent}% Commission Credited (${selectedPackage.title})`;
+  const notificationMessage =
+    orderOutcomeMode === 'lose'
+      ? `-₹${Math.abs(commissionEarned).toLocaleString('en-IN')} was deducted from your KalaKart balance.`
+      : `₹${commissionEarned.toLocaleString('en-IN')} was added to your KalaKart balance.`;
+
   db.prepare(
     `INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
      VALUES (?, ?, ?, ?, 0, ?)`
-  ).run(
-    crypto.randomUUID(),
-    userId,
-    `${selectedPackage.percent}% Commission Credited (${selectedPackage.title})`,
-    `₹${commissionEarned.toLocaleString('en-IN')} was added to your KalaKart balance.`,
-    now
-  );
+  ).run(crypto.randomUUID(), userId, notificationTitle, notificationMessage, now);
 
   const historyEntry = mapCommissionOrderRows(userId, historyId)[0];
 
   res.json({
     commissionEarned,
     commissionPercent: selectedPackage.percent,
+    orderOutcomeMode,
+    outcome: orderOutcomeMode,
+    balanceDelta: commissionEarned,
     user: {
       ...req.authUser!,
       balance: nextBalance,
+      orderOutcomeMode,
     },
     historyEntry,
   });
@@ -723,7 +767,7 @@ app.post('/api/auth/claim-commission', requireAuth, (req: AuthedRequest, res) =>
 app.get('/api/addresses', requireAuth, (req: AuthedRequest, res) => {
   const rows = db
     .prepare(
-      `SELECT id, label, recipient_name, street, city, postal_code, phone, is_default
+      `SELECT id, label, recipient_name, street, city, postal_code, phone, delivery_id, is_default
        FROM addresses WHERE user_id = ? ORDER BY is_default DESC, created_at DESC`
     )
     .all(req.authUser!.id) as Array<{
@@ -734,20 +778,33 @@ app.get('/api/addresses', requireAuth, (req: AuthedRequest, res) => {
     city: string;
     postal_code: string;
     phone: string;
+    delivery_id: string;
     is_default: number;
   }>;
 
+  const updateDeliveryIdStmt = db.prepare(
+    'UPDATE addresses SET delivery_id = ? WHERE id = ? AND user_id = ?'
+  );
+
   res.json({
-    addresses: rows.map((r) => ({
-      id: r.id,
-      label: r.label,
-      recipientName: r.recipient_name,
-      street: r.street,
-      city: r.city,
-      postalCode: r.postal_code,
-      phone: r.phone,
-      isDefault: Boolean(r.is_default),
-    })),
+    addresses: rows.map((r) => {
+      let deliveryId = r.delivery_id?.trim() ?? '';
+      if (!deliveryId) {
+        deliveryId = generateUniqueAddressDeliveryId();
+        updateDeliveryIdStmt.run(deliveryId, r.id, req.authUser!.id);
+      }
+      return {
+        id: r.id,
+        label: r.label,
+        recipientName: r.recipient_name,
+        street: r.street,
+        city: r.city,
+        postalCode: r.postal_code,
+        phone: r.phone,
+        deliveryId,
+        isDefault: Boolean(r.is_default),
+      };
+    }),
   });
 });
 
@@ -776,10 +833,29 @@ app.post('/api/addresses', requireAuth, (req: AuthedRequest, res) => {
   }
 
   const id = crypto.randomUUID();
+  const requestedDeliveryId = cleanText(req.body?.deliveryId, 32).toUpperCase();
+  const canReuseRequested =
+    /^BD-[A-Z0-9-]{4,24}$/.test(requestedDeliveryId) &&
+    !db.prepare('SELECT id FROM addresses WHERE delivery_id = ?').get(requestedDeliveryId);
+  const deliveryId = canReuseRequested
+    ? requestedDeliveryId
+    : generateUniqueAddressDeliveryId();
   db.prepare(
-    `INSERT INTO addresses (id, user_id, label, recipient_name, street, city, postal_code, phone, is_default, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(id, userId, label, recipientName, street, city, postalCode, phone, makeDefault, new Date().toISOString());
+    `INSERT INTO addresses (id, user_id, label, recipient_name, street, city, postal_code, phone, delivery_id, is_default, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    userId,
+    label,
+    recipientName,
+    street,
+    city,
+    postalCode,
+    phone,
+    deliveryId,
+    makeDefault,
+    new Date().toISOString()
+  );
 
   res.status(201).json({
     address: {
@@ -790,6 +866,7 @@ app.post('/api/addresses', requireAuth, (req: AuthedRequest, res) => {
       city,
       postalCode,
       phone,
+      deliveryId,
       isDefault: makeDefault === 1,
     },
   });
@@ -1197,6 +1274,174 @@ app.post('/api/orders/:id/advance', requireAuth, (req: AuthedRequest, res) => {
 
   const updated = mapOrderRows(userId, orderId)[0];
   res.json({ order: updated });
+});
+
+// Lookup Delivery Tracking details & backend-generated map photo by Delivery ID
+app.get('/api/tracking/lookup', requireAuth, (req: AuthedRequest, res) => {
+  const userId = req.authUser!.id;
+  const deliveryId = cleanText(req.query.deliveryId, 64);
+  if (deliveryId.length < 2) {
+    res.status(400).json({ error: 'Please enter a valid Delivery ID.' });
+    return;
+  }
+
+  const orderById = db
+    .prepare(
+      `SELECT id, tracking_code FROM orders
+       WHERE user_id = ? AND (LOWER(TRIM(id)) = LOWER(?) OR LOWER(TRIM(tracking_code)) = LOWER(?))
+       ORDER BY created_at DESC LIMIT 1`
+    )
+    .get(userId, deliveryId, deliveryId) as
+    | { id: string; tracking_code: string }
+    | undefined;
+
+  const addressByDeliveryId = db
+    .prepare(
+      `SELECT id, label, recipient_name, street, city, postal_code, phone, delivery_id, is_default
+       FROM addresses
+       WHERE user_id = ? AND LOWER(TRIM(delivery_id)) = LOWER(?)
+       ORDER BY is_default DESC, created_at DESC LIMIT 1`
+    )
+    .get(userId, deliveryId) as
+    | {
+        id: string;
+        label: string;
+        recipient_name: string;
+        street: string;
+        city: string;
+        postal_code: string;
+        phone: string;
+        delivery_id: string;
+        is_default: number;
+      }
+    | undefined;
+
+  const resolvedOrderTrackingCode = orderById?.tracking_code ?? '';
+  const resolvedAddressId = addressByDeliveryId?.id ?? '';
+
+  const photoRows = db
+    .prepare(
+      `SELECT
+        tp.id, tp.address_id, tp.user_id, tp.tracking_code, tp.checkpoint_stage,
+        tp.company_origin, tp.hub_location, tp.courier_name, tp.product_title, tp.photo_url, tp.captured_at,
+        a.recipient_name, a.phone AS address_phone, u.phone AS user_phone, a.street, a.city, a.postal_code
+      FROM tracking_photos tp
+      INNER JOIN addresses a ON a.id = tp.address_id
+      INNER JOIN users u ON u.id = tp.user_id
+      WHERE tp.user_id = ?
+        AND (
+          LOWER(TRIM(tp.tracking_code)) = LOWER(?)
+          OR LOWER(TRIM(tp.id)) = LOWER(?)
+          OR (? != '' AND LOWER(TRIM(tp.tracking_code)) = LOWER(?))
+          OR (? != '' AND tp.address_id = ?)
+        )
+      ORDER BY tp.captured_at DESC
+      LIMIT 20`
+    )
+    .all(
+      userId,
+      deliveryId,
+      deliveryId,
+      resolvedOrderTrackingCode,
+      resolvedOrderTrackingCode,
+      resolvedAddressId,
+      resolvedAddressId
+    ) as Array<{
+    id: string;
+    address_id: string;
+    user_id: string;
+    tracking_code: string;
+    checkpoint_stage: string;
+    company_origin: string;
+    hub_location: string;
+    courier_name: string;
+    product_title: string;
+    photo_url: string;
+    captured_at: string;
+    recipient_name: string;
+    address_phone: string;
+    user_phone: string;
+    street: string;
+    city: string;
+    postal_code: string;
+  }>;
+
+  const resolvedUploadsDir = path.resolve(uploadsDir);
+  const photos = photoRows.map((r) => {
+    const visibleUserPhone = r.user_phone.startsWith('fb:') ? '' : r.user_phone;
+    const recipientPhone = r.address_phone || visibleUserPhone || '';
+    const companyOrigin = r.company_origin || 'Company Storage (Jaipur)';
+    let photoUrl = r.photo_url;
+
+    const matchUpload = /^\/uploads\/([a-zA-Z0-9._-]+)$/.exec(photoUrl);
+    const filename = matchUpload ? matchUpload[1] : `track-map-${r.id.replace(/[^a-zA-Z0-9_-]/g, '_')}.svg`;
+    const targetMapPath = path.resolve(resolvedUploadsDir, filename);
+    if (targetMapPath.startsWith(resolvedUploadsDir + path.sep) && !fs.existsSync(targetMapPath)) {
+      const svgMarkup = generateTrackingRouteMapSvg({
+        trackingCode: r.tracking_code,
+        checkpointStage: r.checkpoint_stage,
+        companyOrigin,
+        hubLocation: r.hub_location,
+        courierName: r.courier_name,
+        productTitle: r.product_title,
+        recipientName: r.recipient_name,
+        recipientPhone,
+        street: r.street,
+        city: r.city,
+        postalCode: r.postal_code,
+        capturedAt: r.captured_at,
+      });
+      fs.writeFileSync(targetMapPath, svgMarkup, 'utf8');
+      photoUrl = `/uploads/${filename}`;
+    }
+
+    return {
+      id: r.id,
+      addressId: r.address_id,
+      userId: r.user_id,
+      trackingCode: r.tracking_code,
+      checkpointStage: r.checkpoint_stage,
+      companyOrigin,
+      hubLocation: r.hub_location,
+      courierName: r.courier_name,
+      productTitle: r.product_title,
+      photoUrl,
+      capturedAt: r.captured_at,
+      recipientName: r.recipient_name,
+      recipientPhone,
+      street: r.street,
+      city: r.city,
+      postalCode: r.postal_code,
+    };
+  });
+
+  const matchedOrder = orderById ? mapOrderRows(userId, orderById.id)[0] ?? null : null;
+  const matchedAddress = addressByDeliveryId
+    ? {
+        id: addressByDeliveryId.id,
+        label: addressByDeliveryId.label,
+        recipientName: addressByDeliveryId.recipient_name,
+        street: addressByDeliveryId.street,
+        city: addressByDeliveryId.city,
+        postalCode: addressByDeliveryId.postal_code,
+        phone: addressByDeliveryId.phone,
+        deliveryId: addressByDeliveryId.delivery_id,
+        isDefault: Boolean(addressByDeliveryId.is_default),
+      }
+    : null;
+
+  if (photos.length === 0 && !matchedOrder && !matchedAddress) {
+    res.status(404).json({ error: 'No delivery details found for that Delivery ID.' });
+    return;
+  }
+
+  res.json({
+    deliveryId,
+    photo: photos[0] ?? null,
+    photos,
+    order: matchedOrder,
+    address: matchedAddress,
+  });
 });
 
 // Notifications

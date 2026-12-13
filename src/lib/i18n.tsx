@@ -183,7 +183,7 @@ export interface StorefrontCopy {
   notificationsEmpty: string;
   footerTagline: string;
   aboutUs: string;
-  shippingAndCare: string;
+  trackingDelivery: string;
   footerCopyright: string;
   // HomeView Hero
   handmadeInIndia: string;
@@ -294,6 +294,10 @@ export interface StorefrontCopy {
   orderConfirmedTitle: string;
   countdownCompletePrefix: string;
   commissionEarnedLabel: string;
+  orderDeductedTitle: string;
+  orderDeductedLabel: string;
+  deductedFromBalanceSuffix: string;
+  minusWord: string;
   ofWord: string;
   productPriceLower: string;
   productBreakdown: string;
@@ -339,7 +343,6 @@ export interface StorefrontCopy {
   editProfile: string;
   myOrders: string;
   myAddresses: string;
-  helpAndSupport: string;
   aboutKalakart: string;
   noPhoneAdded: string;
   vipLabel: string;
@@ -368,13 +371,25 @@ export interface StorefrontCopy {
   phoneShortPlaceholder: string;
   adding: string;
   addAddressBtn: string;
-  careShippingTitle: string;
-  artisanDispatchLabel: string;
-  artisanDispatchText: string;
-  freeShippingLabel: string;
-  freeShippingText: string;
-  supportDeskLabel: string;
-  supportDeskText: string;
+  trackingDeliverySubtitle: string;
+  deliveryIdLabel: string;
+  deliveryIdPlaceholder: string;
+  searchingDelivery: string;
+  deliveryNotFoundMsg: string;
+  deliveryRoutePhotoTitle: string;
+  deliveryCheckpointLabel: string;
+  deliveryOriginLabel: string;
+  deliveryRecipientLabel: string;
+  deliveryAddressLabel: string;
+  deliveryCourierLabel: string;
+  deliveryUpdatedLabel: string;
+  deliveryPhotoPendingMsg: string;
+  downloadDeliveryPhoto: string;
+  recentDeliveryCheckpoints: string;
+  yourOrderTrackingCodes: string;
+  savedDeliveryIdsLabel: string;
+  trackThisDeliveryBtn: string;
+  boundAddressDeliveryMsg: string;
   aboutTagline: string;
   aboutDescription: string;
   // AuthPanel
@@ -431,7 +446,7 @@ const EN_COPY: StorefrontCopy = {
   notificationsEmpty: 'No notifications yet.',
   footerTagline: 'Handmade in India · Tradition in Your Hands',
   aboutUs: 'About Us',
-  shippingAndCare: 'Shipping & Care',
+  trackingDelivery: 'Tracking Delivery',
   footerCopyright: '© 2026 KalaKart Artisan Guilds',
   handmadeInIndia: 'Handmade in India',
   heroTitle: "Discover India's Handmade Treasures",
@@ -542,6 +557,10 @@ const EN_COPY: StorefrontCopy = {
   orderConfirmedTitle: 'Order Confirmed',
   countdownCompletePrefix: 'Countdown complete',
   commissionEarnedLabel: 'Commission Earned',
+  orderDeductedTitle: 'Order Deducted',
+  orderDeductedLabel: 'Deducted from Balance',
+  deductedFromBalanceSuffix: 'deducted from your balance',
+  minusWord: 'Deducted',
   ofWord: 'of',
   productPriceLower: 'product price',
   productBreakdown: 'Product Breakdown',
@@ -586,7 +605,6 @@ const EN_COPY: StorefrontCopy = {
   editProfile: 'Edit Profile',
   myOrders: 'My Orders',
   myAddresses: 'My Addresses',
-  helpAndSupport: 'Help & Support',
   aboutKalakart: 'About KalaKart',
   noPhoneAdded: 'No phone number added',
   vipLabel: 'VIP',
@@ -617,15 +635,28 @@ const EN_COPY: StorefrontCopy = {
   phoneShortPlaceholder: 'Phone',
   adding: 'Adding...',
   addAddressBtn: 'Add Address',
-  careShippingTitle: 'Care, Shipping & Returns',
-  artisanDispatchLabel: 'Artisan Dispatch:',
-  artisanDispatchText:
-    'All handcrafted pieces ship directly from verified artisan hubs in 2–4 business days with protective eco-packaging.',
-  freeShippingLabel: 'Free Shipping:',
-  freeShippingText:
-    'Complimentary shipping applies automatically on orders of ₹3,000 or more; a flat ₹99 fee applies below ₹3,000.',
-  supportDeskLabel: 'Support Desk:',
-  supportDeskText: 'Reach our craft concierge at',
+  trackingDeliverySubtitle:
+    'Enter your Delivery ID to view your shipment route map photo and delivery details.',
+  deliveryIdLabel: 'Delivery ID',
+  deliveryIdPlaceholder: 'Enter Delivery ID (e.g., BD-1234567)...',
+  searchingDelivery: 'Searching...',
+  deliveryNotFoundMsg: 'No delivery details found for that Delivery ID.',
+  deliveryRoutePhotoTitle: 'Delivery Route Map Photo',
+  deliveryCheckpointLabel: 'Stage',
+  deliveryOriginLabel: 'Origin',
+  deliveryRecipientLabel: 'Recipient',
+  deliveryAddressLabel: 'Delivery Address',
+  deliveryCourierLabel: 'Courier',
+  deliveryUpdatedLabel: 'Updated',
+  deliveryPhotoPendingMsg:
+    'Your order is active, and the route map photo has not been generated yet.',
+  downloadDeliveryPhoto: 'Download PNG',
+  recentDeliveryCheckpoints: 'All Checkpoints for This Delivery ID',
+  yourOrderTrackingCodes: 'Your Order Delivery IDs',
+  savedDeliveryIdsLabel: 'Your Delivery IDs',
+  trackThisDeliveryBtn: 'Track Delivery',
+  boundAddressDeliveryMsg:
+    'Address bound with this Delivery ID. Your route map photo will appear here once delivery starts.',
   aboutTagline: 'Tradition in Your Hands',
   aboutDescription:
     'Connecting collectors worldwide with regional artisan guilds preserving Kutch embroidery, Jaipur brassware, Molela terracotta, and Mithila folk painting.',
@@ -685,7 +716,7 @@ const HI_COPY: StorefrontCopy = {
   notificationsEmpty: 'अभी तक कोई सूचना नहीं है।',
   footerTagline: 'भारत में हस्तनिर्मित · परंपरा आपके हाथों में',
   aboutUs: 'हमारे बारे में',
-  shippingAndCare: 'शिपिंग और देखभाल',
+  trackingDelivery: 'डिलीवरी ट्रैकिंग',
   footerCopyright: '© 2026 KalaKart कारीगर संघ',
   handmadeInIndia: 'भारत में हस्तनिर्मित',
   heroTitle: 'भारत के हस्तनिर्मित खज़ाने खोजें',
@@ -795,6 +826,10 @@ const HI_COPY: StorefrontCopy = {
   orderConfirmedTitle: 'ऑर्डर कन्फर्म हुआ',
   countdownCompletePrefix: 'काउंटडाउन पूरा हुआ',
   commissionEarnedLabel: 'अर्जित कमीशन',
+  orderDeductedTitle: 'ऑर्डर राशि कटी',
+  orderDeductedLabel: 'बैलेंस से कटौती',
+  deductedFromBalanceSuffix: 'आपके बैलेंस से काटे गए',
+  minusWord: 'कटौती',
   ofWord: 'का',
   productPriceLower: 'उत्पाद मूल्य',
   productBreakdown: 'उत्पाद विवरण',
@@ -838,7 +873,6 @@ const HI_COPY: StorefrontCopy = {
   editProfile: 'प्रोफ़ाइल संपादित करें',
   myOrders: 'मेरे ऑर्डर',
   myAddresses: 'मेरे पते',
-  helpAndSupport: 'सहायता और समर्थन',
   aboutKalakart: 'KalaKart के बारे में',
   noPhoneAdded: 'कोई फ़ोन नंबर नहीं जोड़ा गया',
   vipLabel: 'वीआईपी',
@@ -869,15 +903,28 @@ const HI_COPY: StorefrontCopy = {
   phoneShortPlaceholder: 'फ़ोन',
   adding: 'जोड़ रहे हैं...',
   addAddressBtn: 'पता जोड़ें',
-  careShippingTitle: 'देखभाल, शिपिंग और वापसी',
-  artisanDispatchLabel: 'कारीगर प्रेषण:',
-  artisanDispatchText:
-    'सभी हस्तनिर्मित उत्पाद सत्यापित कारीगर केंद्रों से 2–4 कार्यदिवसों में सुरक्षित इको-पैकेजिंग के साथ भेजे जाते हैं।',
-  freeShippingLabel: 'निःशुल्क शिपिंग:',
-  freeShippingText:
-    '₹3,000 या उससे अधिक के ऑर्डर पर निःशुल्क शिपिंग स्वतः लागू होती है; ₹3,000 से कम पर ₹99 शुल्क लागू है।',
-  supportDeskLabel: 'सहायता डेस्क:',
-  supportDeskText: 'हमारे शिल्प सहायता केंद्र से संपर्क करें:',
+  trackingDeliverySubtitle:
+    'अपनी शिपमेंट रूट मैप फ़ोटो और डिलीवरी विवरण देखने के लिए अपनी डिलीवरी आईडी दर्ज करें।',
+  deliveryIdLabel: 'डिलीवरी आईडी',
+  deliveryIdPlaceholder: 'डिलीवरी आईडी दर्ज करें (जैसे BD-1234567)...',
+  searchingDelivery: 'खोज रहे हैं...',
+  deliveryNotFoundMsg: 'इस डिलीवरी आईडी के लिए कोई डिलीवरी विवरण नहीं मिला।',
+  deliveryRoutePhotoTitle: 'डिलीवरी रूट मैप फ़ोटो',
+  deliveryCheckpointLabel: 'चरण',
+  deliveryOriginLabel: 'प्रस्थान',
+  deliveryRecipientLabel: 'प्राप्तकर्ता',
+  deliveryAddressLabel: 'डिलीवरी पता',
+  deliveryCourierLabel: 'कूरियर',
+  deliveryUpdatedLabel: 'अपडेट समय',
+  deliveryPhotoPendingMsg:
+    'आपका ऑर्डर सक्रिय है, और रूट मैप फ़ोटो अभी तैयार नहीं हुई है।',
+  downloadDeliveryPhoto: 'PNG डाउनलोड करें',
+  recentDeliveryCheckpoints: 'इस डिलीवरी आईडी के सभी चरण',
+  yourOrderTrackingCodes: 'आपकी ऑर्डर डिलीवरी आईडी',
+  savedDeliveryIdsLabel: 'आपकी डिलीवरी आईडी',
+  trackThisDeliveryBtn: 'डिलीवरी ट्रैक करें',
+  boundAddressDeliveryMsg:
+    'पता इस डिलीवरी आईडी से जुड़ गया है। डिलीवरी शुरू होने पर आपका रूट मैप फ़ोटो यहाँ दिखाई देगा।',
   aboutTagline: 'परंपरा आपके हाथों में',
   aboutDescription:
     'कच्छ की कढ़ाई, जयपुर के पीतल शिल्प, मोलेला टेराकोटा और मिथिला लोक चित्रकला को संजोने वाले क्षेत्रीय कारीगर संघों से संग्राहकों को जोड़ना।',

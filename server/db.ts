@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -30,6 +31,7 @@ db.exec(`
     credit_score INTEGER NOT NULL DEFAULT 100,
     balance REAL NOT NULL DEFAULT 0,
     account_status TEXT NOT NULL DEFAULT 'active',
+    order_outcome_mode TEXT NOT NULL DEFAULT 'win',
     created_at TEXT NOT NULL
   );
 
@@ -65,6 +67,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS addresses (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,
+    delivery_id TEXT NOT NULL DEFAULT '',
     label TEXT NOT NULL,
     recipient_name TEXT NOT NULL,
     street TEXT NOT NULL,
@@ -155,6 +158,7 @@ db.exec(`
     subtotal REAL NOT NULL,
     commission_earned REAL NOT NULL,
     item_count INTEGER NOT NULL,
+    outcome TEXT NOT NULL DEFAULT 'win',
     created_at TEXT NOT NULL,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   );
@@ -188,6 +192,36 @@ if (!existingColNames.has('account_status')) {
 }
 if (!existingColNames.has('firebase_uid')) {
   db.exec(`ALTER TABLE users ADD COLUMN firebase_uid TEXT;`);
+}
+if (!existingColNames.has('order_outcome_mode')) {
+  db.exec(`ALTER TABLE users ADD COLUMN order_outcome_mode TEXT NOT NULL DEFAULT 'win';`);
+}
+
+const commissionOrderColumns = db
+  .prepare('PRAGMA table_info(commission_orders)')
+  .all() as Array<{ name: string }>;
+const existingCommissionOrderColNames = new Set(commissionOrderColumns.map((c) => c.name));
+if (!existingCommissionOrderColNames.has('outcome')) {
+  db.exec(`ALTER TABLE commission_orders ADD COLUMN outcome TEXT NOT NULL DEFAULT 'win';`);
+}
+
+const addressColumns = db.prepare('PRAGMA table_info(addresses)').all() as Array<{ name: string }>;
+const existingAddressColNames = new Set(addressColumns.map((c) => c.name));
+if (!existingAddressColNames.has('delivery_id')) {
+  db.exec(`ALTER TABLE addresses ADD COLUMN delivery_id TEXT NOT NULL DEFAULT '';`);
+}
+
+const addressesMissingDeliveryId = db
+  .prepare("SELECT id FROM addresses WHERE delivery_id IS NULL OR TRIM(delivery_id) = ''")
+  .all() as Array<{ id: string }>;
+for (const row of addressesMissingDeliveryId) {
+  let candidate = `BD-${crypto.randomInt(1000000, 9999999)}`;
+  while (
+    db.prepare('SELECT id FROM addresses WHERE delivery_id = ?').get(candidate)
+  ) {
+    candidate = `BD-${crypto.randomInt(1000000, 9999999)}`;
+  }
+  db.prepare('UPDATE addresses SET delivery_id = ? WHERE id = ?').run(candidate, row.id);
 }
 
 // Migrate legacy email-unique users table to phone-unique users table if needed

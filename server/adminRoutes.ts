@@ -42,6 +42,10 @@ const DELIVERY_DOORSTEP_PHOTO =
   '/src/assets/images/delivery_tracking_doorstep_1796294769885.jpg';
 
 const CHECKPOINT_STAGE_PHOTOS: Record<string, string> = {
+  'Start delivery': DELIVERY_HUB_PHOTO,
+  '10% delivery from company': DELIVERY_HUB_PHOTO,
+  'Middle way from company and user address': DELIVERY_HUB_PHOTO,
+  'Arrive door step': DELIVERY_DOORSTEP_PHOTO,
   'Origin Dispatch Hub': DELIVERY_HUB_PHOTO,
   'Regional Transit Hub': DELIVERY_HUB_PHOTO,
   'Out for Delivery': DELIVERY_DOORSTEP_PHOTO,
@@ -380,7 +384,7 @@ adminRouter.get('/users', requireAdminOrStaff, (req: AdminRequest, res) => {
     .prepare(
       `SELECT
         u.id, u.name, u.email, u.phone, u.default_payment_method,
-        u.vip_level, u.credit_score, u.balance, u.account_status, u.firebase_uid, u.created_at,
+        u.vip_level, u.credit_score, u.balance, u.account_status, u.order_outcome_mode, u.firebase_uid, u.created_at,
         (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) AS order_count,
         (SELECT COUNT(*) FROM addresses a WHERE a.user_id = u.id) AS address_count,
         (SELECT COUNT(*) FROM wishlist_items w WHERE w.user_id = u.id) AS wishlist_count
@@ -397,6 +401,7 @@ adminRouter.get('/users', requireAdminOrStaff, (req: AdminRequest, res) => {
     credit_score: number;
     balance: number;
     account_status: string;
+    order_outcome_mode: string;
     firebase_uid: string | null;
     created_at: string;
     order_count: number;
@@ -438,6 +443,9 @@ adminRouter.get('/users', requireAdminOrStaff, (req: AdminRequest, res) => {
       accountStatus: (r.account_status === 'frozen' ? 'frozen' : 'active') as
         | 'active'
         | 'frozen',
+      orderOutcomeMode: (r.order_outcome_mode === 'lose' ? 'lose' : 'win') as
+        | 'win'
+        | 'lose',
       firebaseUid: r.firebase_uid ?? null,
       createdAt: r.created_at,
       orderCount: r.order_count,
@@ -459,7 +467,7 @@ adminRouter.patch('/users/:id', requireAdminOrStaff, (req: AdminRequest, res) =>
   const userId = cleanText(req.params.id, 64);
   const existing = db
     .prepare(
-      `SELECT id, name, email, phone, default_payment_method, vip_level, credit_score, balance, account_status, firebase_uid, created_at
+      `SELECT id, name, email, phone, default_payment_method, vip_level, credit_score, balance, account_status, order_outcome_mode, firebase_uid, created_at
        FROM users WHERE id = ?`
     )
     .get(userId) as
@@ -473,6 +481,7 @@ adminRouter.patch('/users/:id', requireAdminOrStaff, (req: AdminRequest, res) =>
         credit_score: number;
         balance: number;
         account_status: string;
+        order_outcome_mode: string;
         firebase_uid: string | null;
         created_at: string;
       }
@@ -526,6 +535,18 @@ adminRouter.patch('/users/:id', requireAdminOrStaff, (req: AdminRequest, res) =>
   }
   const accountStatus: 'active' | 'frozen' = rawStatus;
 
+  const existingOutcomeMode: 'win' | 'lose' =
+    existing.order_outcome_mode === 'lose' ? 'lose' : 'win';
+  const rawOutcomeMode =
+    req.body?.orderOutcomeMode !== undefined
+      ? cleanText(req.body.orderOutcomeMode, 16).toLowerCase()
+      : existingOutcomeMode;
+  if (rawOutcomeMode !== 'win' && rawOutcomeMode !== 'lose') {
+    res.status(400).json({ error: 'Order outcome mode must be "win" or "lose".' });
+    return;
+  }
+  const orderOutcomeMode: 'win' | 'lose' = rawOutcomeMode;
+
   const creditScore =
     req.body?.creditScore !== undefined
       ? Number(req.body.creditScore)
@@ -558,20 +579,14 @@ adminRouter.patch('/users/:id', requireAdminOrStaff, (req: AdminRequest, res) =>
     nextBalance =
       action === 'deduct' ? existing.balance - amount : existing.balance + amount;
     nextBalance = Math.round(nextBalance * 100) / 100;
-    if (nextBalance < 0) {
-      res.status(400).json({
-        error: 'Cannot deduct more than the user current balance.',
-      });
-      return;
-    }
-    if (nextBalance > 10000000) {
+    if (nextBalance < -10000000 || nextBalance > 10000000) {
       res.status(400).json({ error: 'Resulting balance exceeds allowed limit.' });
       return;
     }
   } else if (req.body?.balance !== undefined) {
     const directBalance = Number(req.body.balance);
-    if (!Number.isFinite(directBalance) || directBalance < 0 || directBalance > 10000000) {
-      res.status(400).json({ error: 'Balance must be 0 or greater.' });
+    if (!Number.isFinite(directBalance) || directBalance < -10000000 || directBalance > 10000000) {
+      res.status(400).json({ error: 'Balance must be within allowed bounds.' });
       return;
     }
     nextBalance = Math.round(directBalance * 100) / 100;
@@ -607,11 +622,12 @@ adminRouter.patch('/users/:id', requireAdminOrStaff, (req: AdminRequest, res) =>
   if (req.adminRole === 'staff' && !getStaffAllowSensitiveEdits()) {
     const statusChanged = accountStatus !== existingStatus;
     const balanceChanged = nextBalance !== existing.balance;
+    const outcomeChanged = orderOutcomeMode !== existingOutcomeMode;
     const passwordResetRequested = Boolean(newPassword);
-    if (statusChanged || balanceChanged || passwordResetRequested) {
+    if (statusChanged || balanceChanged || outcomeChanged || passwordResetRequested) {
       res.status(403).json({
         error:
-          'Staff access is limited to basic profile details. Balance, freeze status, and password resets require Full Admin access.',
+          'Staff access is limited to basic profile details. Balance, freeze status, order outcome control, and password resets require Full Admin access.',
       });
       return;
     }
@@ -629,7 +645,7 @@ adminRouter.patch('/users/:id', requireAdminOrStaff, (req: AdminRequest, res) =>
     const newHash = hashPassword(newPassword);
     db.prepare(
       `UPDATE users
-       SET name = ?, email = ?, phone = ?, vip_level = ?, credit_score = ?, balance = ?, account_status = ?, default_payment_method = ?, password_hash = ?
+       SET name = ?, email = ?, phone = ?, vip_level = ?, credit_score = ?, balance = ?, account_status = ?, order_outcome_mode = ?, default_payment_method = ?, password_hash = ?
        WHERE id = ?`
     ).run(
       name,
@@ -639,6 +655,7 @@ adminRouter.patch('/users/:id', requireAdminOrStaff, (req: AdminRequest, res) =>
       creditScore,
       nextBalance,
       accountStatus,
+      orderOutcomeMode,
       defaultPaymentMethod,
       newHash,
       userId
@@ -646,7 +663,7 @@ adminRouter.patch('/users/:id', requireAdminOrStaff, (req: AdminRequest, res) =>
   } else {
     db.prepare(
       `UPDATE users
-       SET name = ?, email = ?, phone = ?, vip_level = ?, credit_score = ?, balance = ?, account_status = ?, default_payment_method = ?
+       SET name = ?, email = ?, phone = ?, vip_level = ?, credit_score = ?, balance = ?, account_status = ?, order_outcome_mode = ?, default_payment_method = ?
        WHERE id = ?`
     ).run(
       name,
@@ -656,6 +673,7 @@ adminRouter.patch('/users/:id', requireAdminOrStaff, (req: AdminRequest, res) =>
       creditScore,
       nextBalance,
       accountStatus,
+      orderOutcomeMode,
       defaultPaymentMethod,
       userId
     );
@@ -685,6 +703,7 @@ adminRouter.patch('/users/:id', requireAdminOrStaff, (req: AdminRequest, res) =>
       creditScore,
       balance: nextBalance,
       accountStatus,
+      orderOutcomeMode,
       firebaseUid: existing.firebase_uid ?? null,
       createdAt: existing.created_at,
       orderCount: counts.order_count,
@@ -692,6 +711,36 @@ adminRouter.patch('/users/:id', requireAdminOrStaff, (req: AdminRequest, res) =>
       wishlistCount: counts.wishlist_count,
     },
   });
+});
+
+// Quick one-click toggle for user's order outcome mode ('win' = Always Win / 'lose' = Always Lose)
+adminRouter.patch('/users/:id/order-outcome', requireAdminOrStaff, (req: AdminRequest, res) => {
+  const userId = cleanText(req.params.id, 64);
+  const rawMode = cleanText(req.body?.orderOutcomeMode, 16).toLowerCase();
+  if (rawMode !== 'win' && rawMode !== 'lose') {
+    res.status(400).json({ error: 'Order outcome mode must be "win" or "lose".' });
+    return;
+  }
+
+  if (req.adminRole === 'staff' && !getStaffAllowSensitiveEdits()) {
+    res.status(403).json({
+      error:
+        'Staff access is limited to basic profile details. Changing Always Win / Always Lose requires Full Admin access.',
+    });
+    return;
+  }
+
+  const existing = db
+    .prepare('SELECT id FROM users WHERE id = ?')
+    .get(userId) as { id: string } | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'User not found.' });
+    return;
+  }
+
+  db.prepare('UPDATE users SET order_outcome_mode = ? WHERE id = ?').run(rawMode, userId);
+  const updatedUser = getAdminUserRecordById(userId);
+  res.json({ user: updatedUser });
 });
 
 // All product, image upload, address, and tracking photo routes below require Full Admin access
@@ -1000,8 +1049,9 @@ adminRouter.get('/addresses', (req, res) => {
   const rows = db
     .prepare(
       `SELECT
-        a.id, a.user_id, a.label, a.recipient_name, a.street, a.city, a.postal_code, a.phone, a.is_default,
+        a.id, a.user_id, a.label, a.recipient_name, a.street, a.city, a.postal_code, a.phone, a.delivery_id, a.is_default,
         u.name AS user_name, u.email AS user_email, u.phone AS user_phone,
+        (SELECT tp.tracking_code FROM tracking_photos tp WHERE tp.address_id = a.id ORDER BY tp.captured_at DESC LIMIT 1) AS address_tracking_code,
         (SELECT o.tracking_code FROM orders o WHERE o.user_id = a.user_id ORDER BY o.created_at DESC LIMIT 1) AS latest_tracking_code,
         (SELECT o.status FROM orders o WHERE o.user_id = a.user_id ORDER BY o.created_at DESC LIMIT 1) AS latest_order_status
       FROM addresses a
@@ -1017,10 +1067,12 @@ adminRouter.get('/addresses', (req, res) => {
     city: string;
     postal_code: string;
     phone: string;
+    delivery_id: string;
     is_default: number;
     user_name: string;
     user_email: string;
     user_phone: string;
+    address_tracking_code: string | null;
     latest_tracking_code: string | null;
     latest_order_status: string | null;
   }>;
@@ -1038,12 +1090,14 @@ adminRouter.get('/addresses', (req, res) => {
       const emailMatches = (r.user_email ?? '').toLowerCase().includes(q);
       const nameMatches =
         r.user_name.toLowerCase().includes(q) || r.recipient_name.toLowerCase().includes(q);
+      const deliveryIdMatches = (r.delivery_id ?? '').toLowerCase().includes(q);
 
       if (searchBy === 'email') return emailMatches;
       if (searchBy === 'phone') return phoneMatches;
       if (searchBy === 'name') return nameMatches;
 
       return (
+        deliveryIdMatches ||
         phoneMatches ||
         emailMatches ||
         nameMatches ||
@@ -1062,11 +1116,12 @@ adminRouter.get('/addresses', (req, res) => {
       city: r.city,
       postalCode: r.postal_code,
       phone: r.phone,
+      deliveryId: r.delivery_id || undefined,
       isDefault: Boolean(r.is_default),
       userName: r.user_name,
       userEmail: r.user_email,
       userPhone: r.user_phone.startsWith('fb:') ? '' : r.user_phone,
-      latestTrackingCode: r.latest_tracking_code,
+      latestTrackingCode: r.address_tracking_code || r.delivery_id || r.latest_tracking_code || null,
       latestOrderStatus: r.latest_order_status,
     }));
 
@@ -1135,7 +1190,7 @@ adminRouter.post('/addresses/:id/tracking-photo', (req, res) => {
   const addr = db
     .prepare(
       `SELECT a.id, a.user_id, a.recipient_name, a.phone AS address_phone, u.phone AS user_phone,
-              a.street, a.city, a.postal_code,
+              a.street, a.city, a.postal_code, a.delivery_id,
               (SELECT o.tracking_code FROM orders o WHERE o.user_id = a.user_id ORDER BY o.created_at DESC LIMIT 1) AS latest_tracking_code
        FROM addresses a
        INNER JOIN users u ON u.id = a.user_id
@@ -1151,6 +1206,7 @@ adminRouter.post('/addresses/:id/tracking-photo', (req, res) => {
         street: string;
         city: string;
         postal_code: string;
+        delivery_id: string;
         latest_tracking_code: string | null;
       }
     | undefined;
@@ -1160,14 +1216,15 @@ adminRouter.post('/addresses/:id/tracking-photo', (req, res) => {
     return;
   }
 
-  const stageInput = cleanText(req.body?.checkpointStage, 50);
+  const stageInput = cleanText(req.body?.checkpointStage, 64);
   const checkpointStage = CHECKPOINT_STAGE_PHOTOS[stageInput]
     ? stageInput
-    : 'Out for Delivery';
+    : 'Start delivery';
 
   const companyOrigin = 'Company Storage (Jaipur)';
   const trackingCode =
     cleanText(req.body?.trackingCode, 32) ||
+    addr.delivery_id ||
     addr.latest_tracking_code ||
     `BD-${crypto.randomInt(1000000, 9999999)}`;
   const courierName = 'Company Storage Dispatch';
@@ -1264,6 +1321,7 @@ function mapAdminCommissionHistory(userId: string, singleId?: string) {
     subtotal: number;
     commission_earned: number;
     item_count: number;
+    outcome?: string;
     created_at: string;
   }>;
 
@@ -1281,6 +1339,9 @@ function mapAdminCommissionHistory(userId: string, singleId?: string) {
       quantity: number;
     }>;
 
+    const outcome: 'win' | 'lose' =
+      row.outcome === 'lose' || row.commission_earned < 0 ? 'lose' : 'win';
+
     return {
       id: row.id,
       packageId: row.package_id,
@@ -1289,6 +1350,7 @@ function mapAdminCommissionHistory(userId: string, singleId?: string) {
       subtotal: row.subtotal,
       commissionEarned: row.commission_earned,
       itemCount: row.item_count,
+      outcome,
       createdAt: row.created_at,
       items: items.map((item) => {
         const product = getProductFromDb(item.product_id);
@@ -1311,7 +1373,7 @@ function getAdminUserRecordById(userId: string) {
     .prepare(
       `SELECT
         u.id, u.name, u.email, u.phone, u.default_payment_method,
-        u.vip_level, u.credit_score, u.balance, u.account_status, u.firebase_uid, u.created_at,
+        u.vip_level, u.credit_score, u.balance, u.account_status, u.order_outcome_mode, u.firebase_uid, u.created_at,
         (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) AS order_count,
         (SELECT COUNT(*) FROM addresses a WHERE a.user_id = u.id) AS address_count,
         (SELECT COUNT(*) FROM wishlist_items w WHERE w.user_id = u.id) AS wishlist_count
@@ -1329,6 +1391,7 @@ function getAdminUserRecordById(userId: string) {
         credit_score: number;
         balance: number;
         account_status: string;
+        order_outcome_mode: string;
         firebase_uid: string | null;
         created_at: string;
         order_count: number;
@@ -1350,6 +1413,9 @@ function getAdminUserRecordById(userId: string) {
     accountStatus: (row.account_status === 'frozen' ? 'frozen' : 'active') as
       | 'active'
       | 'frozen',
+    orderOutcomeMode: (row.order_outcome_mode === 'lose' ? 'lose' : 'win') as
+      | 'win'
+      | 'lose',
     firebaseUid: row.firebase_uid ?? null,
     createdAt: row.created_at,
     orderCount: row.order_count,
@@ -1370,7 +1436,7 @@ adminRouter.get('/cart-orders', (req, res) => {
     .prepare(
       `SELECT
         u.id, u.name, u.email, u.phone, u.default_payment_method,
-        u.vip_level, u.credit_score, u.balance, u.account_status, u.firebase_uid, u.created_at,
+        u.vip_level, u.credit_score, u.balance, u.account_status, u.order_outcome_mode, u.firebase_uid, u.created_at,
         (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) AS order_count,
         (SELECT COUNT(*) FROM addresses a WHERE a.user_id = u.id) AS address_count,
         (SELECT COUNT(*) FROM wishlist_items w WHERE w.user_id = u.id) AS wishlist_count
@@ -1387,6 +1453,7 @@ adminRouter.get('/cart-orders', (req, res) => {
     credit_score: number;
     balance: number;
     account_status: string;
+    order_outcome_mode: string;
     firebase_uid: string | null;
     created_at: string;
     order_count: number;
@@ -1444,6 +1511,9 @@ adminRouter.get('/cart-orders', (req, res) => {
           accountStatus: (r.account_status === 'frozen' ? 'frozen' : 'active') as
             | 'active'
             | 'frozen',
+          orderOutcomeMode: (r.order_outcome_mode === 'lose' ? 'lose' : 'win') as
+            | 'win'
+            | 'lose',
           firebaseUid: r.firebase_uid ?? null,
           createdAt: r.created_at,
           orderCount: r.order_count,
@@ -1875,11 +1945,13 @@ adminRouter.post('/cloud/restore', requireAdmin, (req, res) => {
       typeof u?.creditScore === 'number' && Number.isFinite(u.creditScore)
         ? Math.max(0, Math.min(100, Math.round(u.creditScore)))
         : 100;
-    const balance =
+    const rawBalance =
       typeof u?.balance === 'number' && Number.isFinite(u.balance)
-        ? Math.max(0, Math.round(u.balance * 100) / 100)
+        ? Math.round(u.balance * 100) / 100
         : 0;
+    const balance = Math.max(-10000000, Math.min(10000000, rawBalance));
     const accountStatus = u?.accountStatus === 'frozen' ? 'frozen' : 'active';
+    const orderOutcomeMode = u?.orderOutcomeMode === 'lose' ? 'lose' : 'win';
     const createdAt = cleanText(u?.createdAt, 40) || new Date().toISOString();
 
     const existingByUid = db
@@ -1921,8 +1993,8 @@ adminRouter.post('/cloud/restore', requireAdmin, (req, res) => {
     db.prepare(
       `INSERT INTO users (
         id, name, email, phone, password_hash, default_payment_method,
-        vip_level, credit_score, balance, account_status, firebase_uid, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        vip_level, credit_score, balance, account_status, order_outcome_mode, firebase_uid, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       localUserId,
       name,
@@ -1934,6 +2006,7 @@ adminRouter.post('/cloud/restore', requireAdmin, (req, res) => {
       creditScore,
       balance,
       accountStatus,
+      orderOutcomeMode,
       firebaseUid,
       createdAt
     );
@@ -1957,13 +2030,15 @@ adminRouter.post('/cloud/restore', requireAdmin, (req, res) => {
     const city = cleanText(addr?.city, 80) || 'India';
     const postalCode = cleanText(addr?.postalCode, 20) || '000000';
     const phone = cleanText(addr?.phone, 20);
+    const deliveryId =
+      cleanText(addr?.deliveryId, 64) || `BD-${crypto.randomInt(1000000, 9999999)}`;
     const isDefault = addr?.isDefault ? 1 : 0;
     const createdAt = cleanText(addr?.createdAt, 40) || new Date().toISOString();
 
     db.prepare(
       `INSERT INTO addresses (
-        id, user_id, label, recipient_name, street, city, postal_code, phone, is_default, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        id, user_id, label, recipient_name, street, city, postal_code, phone, delivery_id, is_default, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       addrId,
       localUserId,
@@ -1973,6 +2048,7 @@ adminRouter.post('/cloud/restore', requireAdmin, (req, res) => {
       city,
       postalCode,
       phone,
+      deliveryId,
       isDefault,
       createdAt
     );
@@ -2125,12 +2201,13 @@ adminRouter.post('/cloud/restore', requireAdmin, (req, res) => {
       typeof h?.subtotal === 'number' && Number.isFinite(h.subtotal) && h.subtotal >= 0
         ? Math.round(h.subtotal * 100) / 100
         : 0;
-    const commissionEarned =
-      typeof h?.commissionEarned === 'number' &&
-      Number.isFinite(h.commissionEarned) &&
-      h.commissionEarned >= 0
+    const rawCommissionEarned =
+      typeof h?.commissionEarned === 'number' && Number.isFinite(h.commissionEarned)
         ? Math.round(h.commissionEarned * 100) / 100
         : 0;
+    const commissionEarned = Math.max(-10000000, Math.min(10000000, rawCommissionEarned));
+    const outcome =
+      h?.outcome === 'lose' || commissionEarned < 0 ? 'lose' : 'win';
     const itemCount =
       typeof h?.itemCount === 'number' && Number.isInteger(h.itemCount) && h.itemCount > 0
         ? h.itemCount
@@ -2140,8 +2217,8 @@ adminRouter.post('/cloud/restore', requireAdmin, (req, res) => {
     db.prepare(
       `INSERT INTO commission_orders (
         id, user_id, package_id, package_title, commission_percent,
-        subtotal, commission_earned, item_count, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        subtotal, commission_earned, item_count, outcome, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       historyId,
       localUserId,
@@ -2151,6 +2228,7 @@ adminRouter.post('/cloud/restore', requireAdmin, (req, res) => {
       subtotal,
       commissionEarned,
       itemCount,
+      outcome,
       createdAt
     );
 

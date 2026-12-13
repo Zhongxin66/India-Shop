@@ -4,9 +4,9 @@ import {
   Check,
   ChevronRight,
   Crown,
+  Download,
   Edit3,
   Heart,
-  HelpCircle,
   Info,
   LogOut,
   Mail,
@@ -14,18 +14,28 @@ import {
   Package,
   Phone,
   RefreshCw,
+  Search,
   ShieldCheck,
   ShoppingBag,
   Trash2,
+  Truck,
   Wallet,
+  X,
 } from 'lucide-react';
 import {
   extractIndianMobileDigits,
   formatIndianPhoneDisplay,
   normalizeIndianPhone,
 } from '../shared/phone';
+import { api } from '../lib/api';
 import { useLanguage } from '../lib/i18n';
-import type { Address, Order, ProfileSubView, User } from '../types';
+import type {
+  Address,
+  Order,
+  ProfileSubView,
+  TrackingPointPhoto,
+  User,
+} from '../types';
 import {
   DeliveryTruckIllustration,
   HeritageTajBackdrop,
@@ -243,7 +253,7 @@ export function ProfileView({
   onOpenOrderTrack,
   onOpenWishlist,
 }: ProfileViewProps) {
-  const { t, orderStatusLabel } = useLanguage();
+  const { t, orderStatusLabel, formatSavedTime } = useLanguage();
   const [editName, setEditName] = useState(user?.name ?? '');
   const [editPhoneDigits, setEditPhoneDigits] = useState(
     extractIndianMobileDigits(user?.phone ?? '')
@@ -259,6 +269,18 @@ export function ProfileView({
   const [newPostal, setNewPostal] = useState('');
   const [newPhone, setNewPhone] = useState(user?.phone ?? '');
   const [savingAddress, setSavingAddress] = useState(false);
+
+  const [deliveryIdInput, setDeliveryIdInput] = useState('');
+  const [searchingDelivery, setSearchingDelivery] = useState(false);
+  const [deliverySearchError, setDeliverySearchError] = useState<string | null>(null);
+  const [deliveryResult, setDeliveryResult] = useState<{
+    deliveryId: string;
+    photo: TrackingPointPhoto | null;
+    photos: TrackingPointPhoto[];
+    order: Order | null;
+    address?: Address | null;
+  } | null>(null);
+  const [activePhotoIndex, setActivePhotoIndex] = useState(0);
 
   if (!user) {
     return (
@@ -326,12 +348,61 @@ export function ProfileView({
     }
   }
 
+  async function runDeliveryLookup(rawCode: string) {
+    const trimmed = rawCode.trim();
+    if (!trimmed) return;
+    setDeliverySearchError(null);
+    setSearchingDelivery(true);
+    try {
+      const res = await api.lookupDeliveryTracking(trimmed);
+      setDeliveryResult(res);
+      setActivePhotoIndex(0);
+    } catch (err) {
+      setDeliveryResult(null);
+      setDeliverySearchError(
+        err instanceof Error ? err.message : t.deliveryNotFoundMsg
+      );
+    } finally {
+      setSearchingDelivery(false);
+    }
+  }
+
+  async function handleSearchDelivery(e: React.FormEvent) {
+    e.preventDefault();
+    await runDeliveryLookup(deliveryIdInput);
+  }
+
+  async function handleDownloadTrackingPhoto(photo: TrackingPointPhoto) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 880;
+    canvas.height = 820;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    try {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error('Failed to load tracking photo'));
+        img.src = photo.photoUrl;
+      });
+      ctx.drawImage(img, 0, 0, 880, 820);
+    } catch {
+      ctx.fillStyle = '#CFE5FB';
+      ctx.fillRect(0, 0, 880, 820);
+    }
+    const link = document.createElement('a');
+    link.href = canvas.toDataURL('image/png');
+    link.download = `kalakart-delivery-${photo.trackingCode}.png`;
+    link.click();
+  }
+
   const headerTitleMap: Record<ProfileSubView, string> = {
     menu: t.myProfile,
     'edit-profile': t.editProfile,
     orders: t.myOrders,
     addresses: t.myAddresses,
-    help: t.helpAndSupport,
+    'tracking-delivery': t.trackingDelivery,
     about: t.aboutKalakart,
   };
 
@@ -420,8 +491,14 @@ export function ProfileView({
                   <Wallet className="w-3.5 h-3.5 text-[#F3D8A4] shrink-0" />
                   <span className="truncate">{t.balanceLabel}</span>
                 </div>
-                <p className="text-sm sm:text-xl font-bold text-[#F3D8A4] mt-1 tabular-nums truncate">
-                  ₹{formatBalance(user.balance)}
+                <p
+                  className={`text-sm sm:text-xl font-bold mt-1 tabular-nums truncate ${
+                    user.balance < 0 ? 'text-[#FCA5A5]' : 'text-[#F3D8A4]'
+                  }`}
+                >
+                  {user.balance < 0
+                    ? `-₹${formatBalance(Math.abs(user.balance))}`
+                    : `₹${formatBalance(user.balance)}`}
                 </p>
               </div>
             </div>
@@ -521,15 +598,18 @@ export function ProfileView({
 
             <button
               type="button"
-              onClick={() => onChangeSubView('help')}
+              onClick={() => {
+                setDeliverySearchError(null);
+                onChangeSubView('tracking-delivery');
+              }}
               className="w-full min-h-[64px] px-5 sm:px-6 flex items-center justify-between hover:bg-[#FAF4EC] transition-colors text-left"
             >
               <div className="flex items-center gap-3.5">
                 <div className="w-9 h-9 rounded-xl bg-[#F8F1E8] flex items-center justify-center">
-                  <HelpCircle className="w-4 h-4 text-[#6B1A1E]" />
+                  <Truck className="w-4 h-4 text-[#6B1A1E]" />
                 </div>
                 <span className="text-sm sm:text-base font-medium text-[#1F1614]">
-                  {t.helpAndSupport}
+                  {t.trackingDelivery}
                 </span>
               </div>
               <ChevronRight className="w-4 h-4 text-[#76615A]" />
@@ -706,8 +786,28 @@ export function ProfileView({
                     {formatIndianPhoneDisplay(addr.phone)}
                   </p>
                 )}
+                {addr.deliveryId && (
+                  <p className="text-xs font-bold text-[#6B1A1E] mt-1 tabular-nums">
+                    {t.deliveryIdLabel}: {addr.deliveryId}
+                  </p>
+                )}
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {addr.deliveryId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const code = addr.deliveryId!;
+                      setDeliveryIdInput(code);
+                      onChangeSubView('tracking-delivery');
+                      void runDeliveryLookup(code);
+                    }}
+                    className="min-h-[38px] px-3 rounded-lg bg-[#FAF4EC] hover:bg-[#EFE4D6] border border-[#DFD0C0] text-xs font-semibold text-[#6B1A1E] inline-flex items-center gap-1.5"
+                  >
+                    <Truck className="w-3.5 h-3.5" />
+                    <span>{t.trackThisDeliveryBtn}</span>
+                  </button>
+                )}
                 {!addr.isDefault && (
                   <button
                     type="button"
@@ -795,21 +895,322 @@ export function ProfileView({
         </div>
       )}
 
-      {subView === 'help' && (
-        <div className="bg-white rounded-3xl border border-[#E7DACB] p-6 space-y-4 text-sm text-[#4B3934] leading-relaxed">
-          <h2 className="font-bold text-base text-[#1F1614]">{t.careShippingTitle}</h2>
-          <p>
-            <strong>{t.artisanDispatchLabel}</strong> {t.artisanDispatchText}
-          </p>
-          <p>
-            <strong>{t.freeShippingLabel}</strong> {t.freeShippingText}
-          </p>
-          <p>
-            <strong>{t.supportDeskLabel}</strong> {t.supportDeskText}{' '}
-            <span className="font-semibold text-[#6B1A1E]">care@kalakart.example</span>.
-          </p>
-        </div>
-      )}
+      {subView === 'tracking-delivery' && (() => {
+        const photos = deliveryResult?.photos ?? [];
+        const activePhoto = photos[activePhotoIndex] ?? deliveryResult?.photo ?? null;
+        const matchedOrder = deliveryResult?.order ?? null;
+        const matchedAddress = deliveryResult?.address ?? null;
+        const quickDeliveryIds = Array.from(
+          new Set([
+            ...addresses.map((a) => a.deliveryId ?? ''),
+            ...orders.map((o) => o.trackingCode ?? ''),
+          ].filter(Boolean))
+        );
+
+        return (
+          <div className="space-y-5">
+            <form
+              onSubmit={handleSearchDelivery}
+              className="bg-white rounded-3xl border border-[#E7DACB] p-5 sm:p-6 space-y-4"
+            >
+              <div>
+                <h2 className="font-bold text-base sm:text-lg text-[#1F1614]">
+                  {t.trackingDelivery}
+                </h2>
+                <p className="text-xs sm:text-sm text-[#76615A] mt-1">
+                  {t.trackingDeliverySubtitle}
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="profile-delivery-id-input"
+                  className="block text-xs font-semibold text-[#5A423B]"
+                >
+                  {t.deliveryIdLabel}
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <div className="relative flex-1">
+                    <Search className="w-4 h-4 text-[#76615A] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="profile-delivery-id-input"
+                      type="text"
+                      required
+                      maxLength={64}
+                      value={deliveryIdInput}
+                      onChange={(e) => {
+                        setDeliveryIdInput(e.target.value);
+                        if (deliverySearchError) setDeliverySearchError(null);
+                      }}
+                      placeholder={t.deliveryIdPlaceholder}
+                      className="w-full min-h-[46px] pl-10 pr-10 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm text-[#1F1614] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#6B1A1E]/25 focus:border-[#6B1A1E]"
+                    />
+                    {deliveryIdInput && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeliveryIdInput('');
+                          setDeliveryResult(null);
+                          setDeliverySearchError(null);
+                        }}
+                        aria-label={t.clearSearchBtn}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 min-w-[32px] min-h-[32px] rounded-lg hover:bg-[#EFE4D6] flex items-center justify-center text-[#76615A]"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={searchingDelivery || !deliveryIdInput.trim()}
+                    className="min-h-[46px] px-6 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Search className="w-4 h-4" />
+                    <span>{searchingDelivery ? t.searchingDelivery : t.searchBtn}</span>
+                  </button>
+                </div>
+              </div>
+
+              {quickDeliveryIds.length > 0 && (
+                <div className="pt-1 flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold text-[#76615A]">
+                    {t.savedDeliveryIdsLabel}:
+                  </span>
+                  {quickDeliveryIds.map((code) => (
+                    <button
+                      key={code}
+                      type="button"
+                      onClick={() => {
+                        setDeliveryIdInput(code);
+                        void runDeliveryLookup(code);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-[#FAF4EC] hover:bg-[#EFE4D6] border border-[#DFD0C0] text-xs font-semibold text-[#6B1A1E] tabular-nums transition-colors"
+                    >
+                      {code}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {deliverySearchError && (
+                <div
+                  role="alert"
+                  className="rounded-xl bg-[#FDF2F2] border border-[#F2C6C6] px-4 py-3 text-sm text-[#8A1C1C]"
+                >
+                  {deliverySearchError}
+                </div>
+              )}
+            </form>
+
+            {activePhoto && (
+              <div className="bg-white rounded-3xl border border-[#E7DACB] overflow-hidden shadow-xs">
+                <div className="px-5 py-3.5 border-b border-[#EFE4D6] flex flex-wrap items-center justify-between gap-2 bg-[#FCF9F5]">
+                  <div>
+                    <p className="text-xs font-semibold text-[#6B1A1E] uppercase tracking-wide">
+                      {t.deliveryRoutePhotoTitle}
+                    </p>
+                    <p className="text-sm font-bold text-[#1F1614] tabular-nums">
+                      {activePhoto.trackingCode} · {activePhoto.checkpointStage}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadTrackingPhoto(activePhoto)}
+                    className="min-h-[38px] px-3.5 rounded-xl border border-[#DFD0C0] hover:bg-[#FAF4EC] text-xs font-semibold text-[#6B1A1E] inline-flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{t.downloadDeliveryPhoto}</span>
+                  </button>
+                </div>
+
+                {/* Exact backend-generated route map photo */}
+                <div className="aspect-[88/82] bg-[#CFE5FB]">
+                  <img
+                    src={activePhoto.photoUrl}
+                    alt={`${t.deliveryRoutePhotoTitle} — ${activePhoto.trackingCode}`}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+
+                <div className="p-5 sm:p-6 border-t border-[#EFE4D6] grid sm:grid-cols-2 gap-3.5 text-xs sm:text-sm">
+                  <div>
+                    <span className="text-[#76615A] block text-xs">
+                      {t.deliveryIdLabel}
+                    </span>
+                    <span className="font-bold text-[#1F1614] tabular-nums">
+                      {activePhoto.trackingCode}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[#76615A] block text-xs">
+                      {t.deliveryCheckpointLabel}
+                    </span>
+                    <span className="font-bold text-[#6B1A1E]">
+                      {activePhoto.checkpointStage}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[#76615A] block text-xs">
+                      {t.deliveryOriginLabel}
+                    </span>
+                    <span className="font-semibold text-[#1F1614]">
+                      {activePhoto.companyOrigin || 'Company Storage (Jaipur)'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[#76615A] block text-xs">
+                      {t.deliveryCourierLabel}
+                    </span>
+                    <span className="font-semibold text-[#1F1614]">
+                      {activePhoto.courierName}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[#76615A] block text-xs">
+                      {t.deliveryRecipientLabel}
+                    </span>
+                    <span className="font-semibold text-[#1F1614]">
+                      {activePhoto.recipientName}
+                      {activePhoto.recipientPhone
+                        ? ` (${formatIndianPhoneDisplay(activePhoto.recipientPhone)})`
+                        : ''}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[#76615A] block text-xs">
+                      {t.deliveryUpdatedLabel}
+                    </span>
+                    <span className="font-semibold text-[#1F1614] tabular-nums">
+                      {formatSavedTime(activePhoto.capturedAt)}
+                    </span>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <span className="text-[#76615A] block text-xs">
+                      {t.deliveryAddressLabel}
+                    </span>
+                    <span className="font-semibold text-[#1F1614]">
+                      {activePhoto.street}, {activePhoto.city} -{' '}
+                      <span className="tabular-nums">{activePhoto.postalCode}</span>
+                    </span>
+                  </div>
+                </div>
+
+                {photos.length > 1 && (
+                  <div className="px-5 pb-5 pt-3 border-t border-[#EFE4D6] space-y-2">
+                    <p className="text-xs font-bold text-[#5A423B]">
+                      {t.recentDeliveryCheckpoints} ({photos.length})
+                    </p>
+                    <div className="space-y-2">
+                      {photos.map((tp, idx) => (
+                        <button
+                          key={tp.id}
+                          type="button"
+                          onClick={() => setActivePhotoIndex(idx)}
+                          className={`w-full text-left p-2.5 rounded-xl border flex items-center gap-3 transition-colors ${
+                            idx === activePhotoIndex
+                              ? 'border-[#6B1A1E] bg-[#6B1A1E]/5'
+                              : 'border-[#EFE4D6] hover:bg-[#FAF4EC]'
+                          }`}
+                        >
+                          <img
+                            src={tp.photoUrl}
+                            alt={tp.checkpointStage}
+                            referrerPolicy="no-referrer"
+                            className="w-16 h-10 rounded-lg object-cover bg-[#CFE5FB] shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-bold text-[#1F1614] truncate tabular-nums">
+                              {tp.trackingCode} · {tp.checkpointStage}
+                            </p>
+                            <p className="text-[11px] text-[#76615A] truncate">
+                              {formatSavedTime(tp.capturedAt)}
+                            </p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {!activePhoto && matchedOrder && (
+              <div className="bg-white rounded-3xl border border-[#E7DACB] p-5 sm:p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-[#6B1A1E] tabular-nums">
+                      {t.orderWord} {matchedOrder.id} · {matchedOrder.trackingCode}
+                    </p>
+                    <h3 className="text-base font-bold text-[#1F1614]">
+                      {orderStatusLabel(matchedOrder.status)}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onOpenOrderTrack(matchedOrder)}
+                    className="min-h-[40px] px-4 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-xs font-semibold"
+                  >
+                    {t.trackOrderTitle}
+                  </button>
+                </div>
+                <div className="text-xs sm:text-sm text-[#4B3934] space-y-1">
+                  <p>
+                    <span className="text-[#76615A]">{t.deliveringTo}</span>{' '}
+                    <span className="font-semibold text-[#1F1614]">
+                      {matchedOrder.shippingName}
+                    </span>{' '}
+                    — {matchedOrder.shippingAddress}
+                  </p>
+                  <p>
+                    <span className="text-[#76615A]">{t.expectedDelivery}</span>{' '}
+                    <span className="font-semibold text-[#1F1614]">
+                      {matchedOrder.expectedDelivery}
+                    </span>
+                  </p>
+                </div>
+                <p className="text-xs text-[#76615A] rounded-xl bg-[#FAF4EC] border border-[#E7DACB] px-3.5 py-2.5">
+                  {t.deliveryPhotoPendingMsg}
+                </p>
+              </div>
+            )}
+
+            {!activePhoto && !matchedOrder && matchedAddress && (
+              <div className="bg-white rounded-3xl border border-[#E7DACB] p-5 sm:p-6 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-[#6B1A1E] tabular-nums">
+                      {t.deliveryIdLabel}: {matchedAddress.deliveryId}
+                    </p>
+                    <h3 className="text-base font-bold text-[#1F1614]">
+                      {matchedAddress.recipientName} · {matchedAddress.label}
+                    </h3>
+                  </div>
+                </div>
+                <div className="text-xs sm:text-sm text-[#4B3934] space-y-1">
+                  <p>
+                    <span className="text-[#76615A]">{t.deliveryAddressLabel}:</span>{' '}
+                    <span className="font-semibold text-[#1F1614]">
+                      {matchedAddress.street}, {matchedAddress.city} - {matchedAddress.postalCode}
+                    </span>
+                  </p>
+                  {matchedAddress.phone && (
+                    <p>
+                      <span className="text-[#76615A]">{t.phoneLabel}:</span>{' '}
+                      <span className="font-semibold text-[#1F1614] tabular-nums">
+                        {formatIndianPhoneDisplay(matchedAddress.phone)}
+                      </span>
+                    </p>
+                  )}
+                </div>
+                <p className="text-xs text-[#76615A] rounded-xl bg-[#FAF4EC] border border-[#E7DACB] px-3.5 py-2.5">
+                  {t.boundAddressDeliveryMsg}
+                </p>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {subView === 'about' && (
         <div className="rounded-3xl border border-[#E7DACB] bg-gradient-to-b from-[#FBF1E3] to-[#F5E4CD] overflow-hidden text-center">

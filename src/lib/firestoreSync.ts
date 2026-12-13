@@ -22,6 +22,7 @@ import type {
   CartItem,
   ConfirmedOrderRecord,
   Order,
+  OrderOutcomeMode,
   TrackingPointPhoto,
   User,
   WishlistEntry,
@@ -134,6 +135,7 @@ export async function syncUserProfileToFirestore(
         creditScore: 100,
         balance: 0,
         accountStatus: 'active',
+        orderOutcomeMode: 'win',
         ...(resolvedInvitationCode ? { invitationCode: resolvedInvitationCode } : {}),
         lastLoginAt: serverTimestamp(),
         createdAt: serverTimestamp(),
@@ -166,7 +168,21 @@ export async function syncAddressToFirestore(
   const ref = doc(db, 'users', safeUid, 'addresses', safeAddressId);
   const addrProps = firebaseBlueprint.entities.SavedAddress.properties;
 
-  const payload = {
+  const safeDeliveryId = address.deliveryId
+    ? boundText(address.deliveryId, addrProps.deliveryId?.maxLength ?? 64, '')
+    : '';
+
+  const payload: {
+    ownerId: string;
+    label: string;
+    recipientName: string;
+    street: string;
+    city: string;
+    postalCode: string;
+    phone: string;
+    isDefault: boolean;
+    deliveryId?: string;
+  } = {
     ownerId: safeUid,
     label: boundText(address.label, addrProps.label.maxLength, 'Home'),
     recipientName: boundText(
@@ -181,6 +197,10 @@ export async function syncAddressToFirestore(
     isDefault: Boolean(address.isDefault),
   };
 
+  if (safeDeliveryId) {
+    payload.deliveryId = safeDeliveryId;
+  }
+
   try {
     const snap = await getDoc(ref);
     if (!snap.exists()) {
@@ -190,7 +210,8 @@ export async function syncAddressToFirestore(
         updatedAt: serverTimestamp(),
       });
     } else {
-      await updateDoc(ref, {
+      const existingData = snap.data();
+      const updatePayload: Record<string, unknown> = {
         label: payload.label,
         recipientName: payload.recipientName,
         street: payload.street,
@@ -199,7 +220,11 @@ export async function syncAddressToFirestore(
         phone: payload.phone,
         isDefault: payload.isDefault,
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (safeDeliveryId && !existingData.deliveryId) {
+        updatePayload.deliveryId = safeDeliveryId;
+      }
+      await updateDoc(ref, updatePayload);
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -391,6 +416,12 @@ export async function syncCommissionHistoryToFirestore(
   try {
     const snap = await getDoc(ref);
     if (!snap.exists()) {
+      const signedCommission = Math.max(
+        -10000000,
+        Math.min(10000000, Math.round((Number(entry.commissionEarned) || 0) * 100) / 100)
+      );
+      const outcome: OrderOutcomeMode =
+        entry.outcome === 'lose' || signedCommission < 0 ? 'lose' : 'win';
       await setDoc(ref, {
         ownerId: safeUid,
         orderNumber: boundText(entry.id, histProps.orderNumber.maxLength, safeHistoryId),
@@ -398,13 +429,14 @@ export async function syncCommissionHistoryToFirestore(
         packageTitle: boundText(entry.packageTitle, histProps.packageTitle.maxLength, 'Package 1'),
         commissionPercent: Math.max(0, Math.min(100, Number(entry.commissionPercent) || 30)),
         subtotal: Math.max(0, Number(entry.subtotal) || 0),
-        commissionEarned: Math.max(0, Number(entry.commissionEarned) || 0),
+        commissionEarned: signedCommission,
         itemCount: Math.max(1, Math.min(100, Math.round(entry.itemCount || 1))),
         summaryTitle: boundText(rawSummaryTitle, histProps.summaryTitle.maxLength, 'Confirmed Order'),
         leadProductId: sanitizeDocId(leadItem?.productId || 'kk_item'),
         leadProductCode: boundText(leadItem?.code, histProps.leadProductCode.maxLength, 'KK'),
         ...(leadImage ? { leadImage } : {}),
         ...(leadSvgKey ? { leadSvgKey } : {}),
+        outcome,
         createdAt: serverTimestamp(),
       });
     }
@@ -509,6 +541,7 @@ export async function loadUserCloudSnapshot(uid: string): Promise<{
       city: typeof data.city === 'string' ? data.city : '',
       postalCode: typeof data.postalCode === 'string' ? data.postalCode : '',
       phone: typeof data.phone === 'string' ? data.phone : '',
+      deliveryId: typeof data.deliveryId === 'string' && data.deliveryId ? data.deliveryId : undefined,
       isDefault: Boolean(data.isDefault),
     };
   });
@@ -563,6 +596,10 @@ export async function loadUserCloudSnapshot(uid: string): Promise<{
       const itemCount =
         typeof data.itemCount === 'number' && data.itemCount > 0 ? Math.round(data.itemCount) : 1;
       const subtotal = typeof data.subtotal === 'number' ? data.subtotal : 0;
+      const commissionEarned =
+        typeof data.commissionEarned === 'number' ? data.commissionEarned : 0;
+      const outcome: OrderOutcomeMode =
+        data.outcome === 'lose' || commissionEarned < 0 ? 'lose' : 'win';
       return {
         id: typeof data.orderNumber === 'string' ? data.orderNumber : d.id,
         packageId: pkgId,
@@ -571,9 +608,9 @@ export async function loadUserCloudSnapshot(uid: string): Promise<{
         commissionPercent:
           typeof data.commissionPercent === 'number' ? data.commissionPercent : 30,
         subtotal,
-        commissionEarned:
-          typeof data.commissionEarned === 'number' ? data.commissionEarned : 0,
+        commissionEarned,
         itemCount,
+        outcome,
         createdAt: toIsoTimestamp(data.createdAt),
         items: [
           {
@@ -716,6 +753,7 @@ export interface CloudUserRecord {
   creditScore: number;
   balance: number;
   accountStatus: 'active' | 'frozen';
+  orderOutcomeMode: OrderOutcomeMode;
   createdAt: string;
 }
 
@@ -730,6 +768,10 @@ export async function adminListCloudUsers(): Promise<CloudUserRecord[]> {
     const snap = await getDocs(query(collection(db, 'users'), limit(200)));
     return snap.docs.map((d) => {
       const data = d.data();
+      const rawBalance =
+        typeof data.balance === 'number' && Number.isFinite(data.balance)
+          ? Math.round(data.balance * 100) / 100
+          : 0;
       return {
         uid: typeof data.uid === 'string' ? data.uid : d.id,
         displayName:
@@ -749,11 +791,9 @@ export async function adminListCloudUsers(): Promise<CloudUserRecord[]> {
           typeof data.creditScore === 'number' && Number.isFinite(data.creditScore)
             ? Math.max(0, Math.min(1000, Math.round(data.creditScore)))
             : 100,
-        balance:
-          typeof data.balance === 'number' && Number.isFinite(data.balance)
-            ? Math.max(0, Math.round(data.balance * 100) / 100)
-            : 0,
+        balance: Math.max(-10000000, Math.min(10000000, rawBalance)),
         accountStatus: data.accountStatus === 'frozen' ? 'frozen' : 'active',
+        orderOutcomeMode: data.orderOutcomeMode === 'lose' ? 'lose' : 'win',
         createdAt: toIsoTimestamp(data.createdAt),
       };
     });
@@ -785,6 +825,7 @@ export async function adminListUserAddresses(uid: string): Promise<CloudAddressR
         city: typeof data.city === 'string' ? data.city : '',
         postalCode: typeof data.postalCode === 'string' ? data.postalCode : '',
         phone: typeof data.phone === 'string' ? data.phone : '',
+        deliveryId: typeof data.deliveryId === 'string' && data.deliveryId ? data.deliveryId : undefined,
         isDefault: Boolean(data.isDefault),
         createdAt: toIsoTimestamp(data.createdAt),
       };
@@ -810,11 +851,13 @@ export async function adminUpdateCloudUserProfile(
   const vipLevel = resolveVipLevel(user.vipLevel);
   const creditScore = Math.max(0, Math.min(1000, Math.round(Number(user.creditScore) || 0)));
   const balance = Math.max(
-    0,
+    -10000000,
     Math.min(10000000, Math.round((Number(user.balance) || 0) * 100) / 100)
   );
   const accountStatus: 'active' | 'frozen' =
     user.accountStatus === 'frozen' ? 'frozen' : 'active';
+  const orderOutcomeMode: OrderOutcomeMode =
+    user.orderOutcomeMode === 'lose' ? 'lose' : 'win';
 
   try {
     const snap = await getDoc(ref);
@@ -831,6 +874,7 @@ export async function adminUpdateCloudUserProfile(
         creditScore,
         balance,
         accountStatus,
+        orderOutcomeMode,
         lastLoginAt: serverTimestamp(),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -845,6 +889,7 @@ export async function adminUpdateCloudUserProfile(
         creditScore,
         balance,
         accountStatus,
+        orderOutcomeMode,
         updatedAt: serverTimestamp(),
       });
     }
@@ -1046,6 +1091,7 @@ export interface CloudCommissionHistoryRecord {
   summaryTitle: string;
   leadProductId: string;
   leadProductCode: string;
+  outcome?: OrderOutcomeMode;
   createdAt: string;
 }
 
@@ -1066,6 +1112,10 @@ export async function adminListUserCommissionHistory(
       const data = d.data();
       const pkgId: CommissionPackageId =
         data.packageId === 'pkg2' || data.packageId === 'pkg3' ? data.packageId : 'pkg1';
+      const commissionEarned =
+        typeof data.commissionEarned === 'number' ? data.commissionEarned : 0;
+      const outcome: OrderOutcomeMode =
+        data.outcome === 'lose' || commissionEarned < 0 ? 'lose' : 'win';
       return {
         id: d.id,
         ownerId: safeUid,
@@ -1076,8 +1126,7 @@ export async function adminListUserCommissionHistory(
         commissionPercent:
           typeof data.commissionPercent === 'number' ? data.commissionPercent : 30,
         subtotal: typeof data.subtotal === 'number' ? data.subtotal : 0,
-        commissionEarned:
-          typeof data.commissionEarned === 'number' ? data.commissionEarned : 0,
+        commissionEarned,
         itemCount:
           typeof data.itemCount === 'number' && data.itemCount > 0 ? Math.round(data.itemCount) : 1,
         summaryTitle:
@@ -1086,6 +1135,7 @@ export async function adminListUserCommissionHistory(
           typeof data.leadProductId === 'string' ? data.leadProductId : 'kk_item',
         leadProductCode:
           typeof data.leadProductCode === 'string' ? data.leadProductCode : 'KK',
+        outcome,
         createdAt: toIsoTimestamp(data.createdAt),
       };
     });
@@ -1106,9 +1156,11 @@ export async function adminSaveCommissionHistoryInFirestore(
 
   const subtotal = Math.max(0, Math.round((Number(entry.subtotal) || 0) * 100) / 100);
   const commissionEarned = Math.max(
-    0,
-    Math.round((Number(entry.commissionEarned) || 0) * 100) / 100
+    -10000000,
+    Math.min(10000000, Math.round((Number(entry.commissionEarned) || 0) * 100) / 100)
   );
+  const outcome: OrderOutcomeMode =
+    entry.outcome === 'lose' || commissionEarned < 0 ? 'lose' : 'win';
   const itemCount = Math.max(1, Math.min(100, Math.round(entry.itemCount || 1)));
   const leadItem = entry.items[0];
   const extraCount = Math.max(0, entry.items.length - 1);
@@ -1150,6 +1202,7 @@ export async function adminSaveCommissionHistoryInFirestore(
         leadProductCode: boundText(leadItem?.code, histProps.leadProductCode.maxLength, 'KK'),
         ...(leadImage ? { leadImage } : {}),
         ...(leadSvgKey ? { leadSvgKey } : {}),
+        outcome,
         createdAt: serverTimestamp(),
       });
     }

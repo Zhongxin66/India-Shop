@@ -108,6 +108,14 @@ function resolveIndiaLocation(text: string, postalCode = ''): CityCoord {
 
 function resolveStageProgress(checkpointStage: string): number {
   switch (checkpointStage) {
+    case 'Start delivery':
+      return 0.02;
+    case '10% delivery from company':
+      return 0.10;
+    case 'Middle way from company and user address':
+      return 0.50;
+    case 'Arrive door step':
+      return 1.0;
     case 'Origin Dispatch Hub':
       return 0.22;
     case 'Regional Transit Hub':
@@ -136,7 +144,10 @@ export function generateTrackingRouteMapSvg(input: TrackingMapInput): string {
   const liveY = Math.round(startCoord.y + (destCoord.y - startCoord.y) * progress);
 
   // Keep speech bubble inside canvas and away from top-right close button
-  const bubbleWidth = Math.min(Math.max(input.checkpointStage.length * 9 + 46, 170), 255);
+  const fullStageLabel = clipText(input.checkpointStage, 44);
+  const bubbleFontSize = fullStageLabel.length > 28 ? 12.5 : 15;
+  const charUnitWidth = fullStageLabel.length > 28 ? 7.1 : 9;
+  const bubbleWidth = Math.min(Math.max(fullStageLabel.length * charUnitWidth + 36, 170), 340);
   const bubbleX = Math.min(Math.max(liveX - bubbleWidth / 2, 422), 852 - bubbleWidth);
   const bubbleY = Math.max(liveY - 84, 72);
   const pointerX = Math.min(Math.max(liveX, bubbleX + 24), bubbleX + bubbleWidth - 24);
@@ -155,7 +166,8 @@ export function generateTrackingRouteMapSvg(input: TrackingMapInput): string {
     input.companyOrigin || 'Company Storage (Jaipur)',
     42
   );
-  const stageText = escapeXml(clipText(input.checkpointStage, 30));
+  const stageText = escapeXml(fullStageLabel);
+  const [cardStageLine1, cardStageLine2] = wrapTwoLines(input.checkpointStage, 34);
   const timestampText = escapeXml(formatMapTimestamp(input.capturedAt));
   const routeSummaryLine = escapeXml(
     clipText(`Company Storage → ${input.city} (${input.postalCode})`, 44)
@@ -308,7 +320,7 @@ export function generateTrackingRouteMapSvg(input: TrackingMapInput): string {
   <g filter="url(#pillShadow)">
     <rect x="${bubbleX}" y="${bubbleY}" width="${bubbleWidth}" height="48" rx="12" fill="#FFFFFF"/>
     <polygon points="${pointerX - 8},${bubbleY + 47} ${pointerX + 8},${bubbleY + 47} ${pointerX},${bubbleY + 57}" fill="#FFFFFF"/>
-    <text x="${bubbleX + bubbleWidth / 2}" y="${bubbleY + 30}" text-anchor="middle" font-family="sans-serif" font-size="15" font-weight="700" fill="#111827">${stageText}</text>
+    <text x="${bubbleX + bubbleWidth / 2}" y="${bubbleY + 29}" text-anchor="middle" font-family="sans-serif" font-size="${bubbleFontSize}" font-weight="700" fill="#111827">${stageText}</text>
   </g>
 
   <!-- Top-Right Close Button (matching screenshot) -->
@@ -357,11 +369,16 @@ export function generateTrackingRouteMapSvg(input: TrackingMapInput): string {
 
     <!-- Red Timeline Pin + Timestamp + Checkpoint Status -->
     <g transform="translate(22, ${addrLine2 || originLine2 ? 286 : 262})">
-      <line x1="7" y1="12" x2="7" y2="38" stroke="#FCA5A5" stroke-width="2.5" stroke-linecap="round"/>
+      <line x1="7" y1="12" x2="7" y2="${cardStageLine2 ? 54 : 38}" stroke="#FCA5A5" stroke-width="2.5" stroke-linecap="round"/>
       <circle cx="7" cy="7" r="6" fill="#EF4444"/>
       <text x="26" y="11" font-family="sans-serif" font-size="14" font-weight="700" fill="#EF4444">${timestampText}</text>
-      <text x="26" y="34" font-family="sans-serif" font-size="14.5" font-weight="600" fill="#1F2937">${stageText}</text>
-      <text x="26" y="56" font-family="sans-serif" font-size="12" font-weight="500" fill="#6B7280">${routeSummaryLine}</text>
+      <text x="26" y="34" font-family="sans-serif" font-size="14" font-weight="600" fill="#1F2937">${escapeXml(cardStageLine1)}</text>
+      ${
+        cardStageLine2
+          ? `<text x="26" y="52" font-family="sans-serif" font-size="14" font-weight="600" fill="#1F2937">${escapeXml(cardStageLine2)}</text>`
+          : ''
+      }
+      <text x="26" y="${cardStageLine2 ? 73 : 56}" font-family="sans-serif" font-size="12" font-weight="500" fill="#6B7280">${routeSummaryLine}</text>
     </g>
   </g>
 

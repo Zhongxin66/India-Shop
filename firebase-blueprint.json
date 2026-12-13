@@ -65,6 +65,10 @@
           "type": "string",
           "enum": ["active", "frozen"]
         },
+        "orderOutcomeMode": {
+          "type": "string",
+          "enum": ["win", "lose"]
+        },
         "lastLoginAt": {
           "type": "string",
           "format": "date-time"
@@ -98,6 +102,10 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "deliveryId": {
+          "type": "string",
+          "maxLength": 64
         },
         "label": {
           "type": "string",
@@ -330,6 +338,10 @@
         },
         "commissionEarned": {
           "type": "number"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": ["win", "lose"]
         },
         "itemCount": {
           "type": "number"

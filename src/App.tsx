@@ -118,6 +118,7 @@ export default function App() {
         if (!prev) return me.user;
         if (
           prev.accountStatus === me.user.accountStatus &&
+          prev.orderOutcomeMode === me.user.orderOutcomeMode &&
           prev.balance === me.user.balance &&
           prev.vipLevel === me.user.vipLevel &&
           prev.creditScore === me.user.creditScore &&
@@ -387,6 +388,7 @@ export default function App() {
                 city: addr.city,
                 postalCode: addr.postalCode,
                 phone: addr.phone,
+                deliveryId: addr.deliveryId,
                 isDefault: addr.isDefault,
               });
               restoredAddresses.push(created.address);
@@ -788,15 +790,20 @@ export default function App() {
     }
   }
 
-  async function refreshBalanceAndGet(): Promise<number> {
-    if (!user) return 0;
+  async function refreshUserAndGet(): Promise<User | null> {
+    if (!user) return null;
     try {
       const me = await api.getProfile();
       setUser(me.user);
-      return me.user.balance;
+      return me.user;
     } catch {
-      return user.balance;
+      return user;
     }
+  }
+
+  async function refreshBalanceAndGet(): Promise<number> {
+    const latest = await refreshUserAndGet();
+    return latest?.balance ?? 0;
   }
 
   function handleConfirmOrder() {
@@ -817,8 +824,10 @@ export default function App() {
         (sum, item) => sum + item.product.price * item.quantity,
         0
       );
-      const latestBalance = await refreshBalanceAndGet();
-      if (latestBalance < productSubtotal) {
+      const latestUser = await refreshUserAndGet();
+      const latestBalance = latestUser?.balance ?? 0;
+      const latestOutcomeMode = latestUser?.orderOutcomeMode ?? 'win';
+      if (latestOutcomeMode !== 'lose' && latestBalance < productSubtotal) {
         setPackageModalError(t.notEnoughBalanceToast);
         setCartOrderError(t.notEnoughBalanceToast);
         showToast(t.notEnoughBalanceToast);
@@ -845,7 +854,7 @@ export default function App() {
     const refreshed = await api.getAddresses();
     setAddresses(refreshed.addresses);
     if (activeFirebaseUid) {
-      await syncAddressToFirestore(activeFirebaseUid, res.address);
+      await syncAddressToFirestore(activeFirebaseUid, res.address).catch(() => {});
     }
     showToast(t.deliveryAddressSavedToast);
     return res.address;
@@ -857,7 +866,7 @@ export default function App() {
     setAddresses(refreshed.addresses);
     if (activeFirebaseUid) {
       for (const addr of refreshed.addresses) {
-        await syncAddressToFirestore(activeFirebaseUid, addr);
+        await syncAddressToFirestore(activeFirebaseUid, addr).catch(() => {});
       }
     }
     showToast(t.defaultAddressUpdatedToast);
@@ -868,7 +877,7 @@ export default function App() {
     const refreshed = await api.getAddresses();
     setAddresses(refreshed.addresses);
     if (activeFirebaseUid) {
-      await deleteAddressFromFirestore(activeFirebaseUid, id);
+      await deleteAddressFromFirestore(activeFirebaseUid, id).catch(() => {});
     }
     showToast(t.addressRemovedToast);
   }
@@ -881,7 +890,7 @@ export default function App() {
     const res = await api.updateProfile(payload);
     setUser(res.user);
     if (activeFirebaseUid) {
-      await syncUserProfileToFirestore(activeFirebaseUid, res.user);
+      await syncUserProfileToFirestore(activeFirebaseUid, res.user).catch(() => {});
     }
     showToast(t.profileSavedToast);
   }
@@ -897,9 +906,9 @@ export default function App() {
     setActiveOrder(res.order);
     setCartItems([]);
     if (activeFirebaseUid) {
-      await syncOrderToFirestore(activeFirebaseUid, res.order);
+      await syncOrderToFirestore(activeFirebaseUid, res.order).catch(() => {});
       for (const item of previousCart) {
-        await syncCartItemToFirestore(activeFirebaseUid, item.productId, 0);
+        await syncCartItemToFirestore(activeFirebaseUid, item.productId, 0).catch(() => {});
       }
     }
     const notifRes = await api.getNotifications();
@@ -917,7 +926,7 @@ export default function App() {
     setOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
     setActiveOrder(res.order);
     if (activeFirebaseUid) {
-      await syncOrderToFirestore(activeFirebaseUid, res.order);
+      await syncOrderToFirestore(activeFirebaseUid, res.order).catch(() => {});
     }
     const localizedStatus = orderStatusLabel(res.order.status);
     showToast(
@@ -1169,12 +1178,12 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
-                setProfileSubView('help');
+                setProfileSubView('tracking-delivery');
                 navigateTo('profile');
               }}
               className="hover:text-[#1F1614]"
             >
-              {t.shippingAndCare}
+              {t.trackingDelivery}
             </button>
             <span>{t.footerCopyright}</span>
           </div>
@@ -1364,6 +1373,7 @@ export default function App() {
           <OrderCountdownModal
             items={hydratedCart}
             commissionPackage={activeCommissionPackage}
+            orderOutcomeMode={user?.orderOutcomeMode ?? 'win'}
             onClose={() => setShowConfirmCountdown(false)}
             onCompleteDone={async () => {
               setShowConfirmCountdown(false);
@@ -1388,10 +1398,19 @@ export default function App() {
                   }
                   const notifRes = await api.getNotifications();
                   setNotifications(notifRes.notifications);
+                  const isLoseOutcome =
+                    res.orderOutcomeMode === 'lose' ||
+                    res.outcome === 'lose' ||
+                    res.commissionEarned < 0;
+                  const absDelta = Math.abs(res.commissionEarned).toLocaleString('en-IN');
                   showToast(
-                    lang === 'hi'
-                      ? `ऑर्डर कन्फर्म (${activeCommissionPackage.percent}%)! ₹${res.commissionEarned.toLocaleString('en-IN')} आपके बैलेंस में जोड़ा गया।`
-                      : `Order confirmed (${activeCommissionPackage.percent}%)! ₹${res.commissionEarned.toLocaleString('en-IN')} added to your balance.`
+                    isLoseOutcome
+                      ? lang === 'hi'
+                        ? `ऑर्डर कन्फर्म! आपके बैलेंस से -₹${absDelta} काटा गया।`
+                        : `Order confirmed! -₹${absDelta} deducted from your balance.`
+                      : lang === 'hi'
+                        ? `ऑर्डर कन्फर्म (${activeCommissionPackage.percent}%)! ₹${absDelta} आपके बैलेंस में जोड़ा गया।`
+                        : `Order confirmed (${activeCommissionPackage.percent}%)! ₹${absDelta} added to your balance.`
                   );
                 } catch (err) {
                   const message =
@@ -1414,6 +1433,7 @@ export default function App() {
                   subtotal,
                   commissionEarned,
                   itemCount: hydratedCart.reduce((sum, item) => sum + item.quantity, 0),
+                  outcome: 'win',
                   createdAt: new Date().toISOString(),
                   items: hydratedCart.map(({ product, quantity }) => ({
                     productId: product.id,
