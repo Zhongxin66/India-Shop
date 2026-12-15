@@ -389,6 +389,15 @@ export interface StorefrontCopy {
   yourOrderTrackingCodes: string;
   savedDeliveryIdsLabel: string;
   trackThisDeliveryBtn: string;
+  traceMyDelivery: string;
+  deliveryProgressTitle: string;
+  stageStartDelivery: string;
+  stageTenPercent: string;
+  stageMiddleWay: string;
+  stageArriveDoorstep: string;
+  loadingTrackingMsg: string;
+  noTrackingUpdatesYet: string;
+  refreshDeliveryStatus: string;
   boundAddressDeliveryMsg: string;
   aboutTagline: string;
   aboutDescription: string;
@@ -593,8 +602,8 @@ const EN_COPY: StorefrontCopy = {
   expectedDelivery: 'Expected delivery:',
   orderWord: 'Order',
   trackingWord: 'Tracking',
-  hideCourierDetails: 'Hide Courier Details',
-  trackWithCourier: 'Track with Courier',
+  hideCourierDetails: 'Hide Trace Map & Details',
+  trackWithCourier: 'Trace My Delivery',
   updating: 'Updating...',
   simulateNextMilestone: 'Simulate Next Milestone',
   shipmentSummary: 'Shipment Summary',
@@ -654,7 +663,16 @@ const EN_COPY: StorefrontCopy = {
   recentDeliveryCheckpoints: 'All Checkpoints for This Delivery ID',
   yourOrderTrackingCodes: 'Your Order Delivery IDs',
   savedDeliveryIdsLabel: 'Your Delivery IDs',
-  trackThisDeliveryBtn: 'Track Delivery',
+  trackThisDeliveryBtn: 'Trace My Delivery',
+  traceMyDelivery: 'Trace My Delivery',
+  deliveryProgressTitle: 'Live Delivery Status & Route Map',
+  stageStartDelivery: 'Start delivery',
+  stageTenPercent: '10% delivery from company',
+  stageMiddleWay: 'Middle way from company and user address',
+  stageArriveDoorstep: 'Arrive door step',
+  loadingTrackingMsg: 'Loading live delivery status & route map...',
+  noTrackingUpdatesYet: 'No active delivery route map yet. Bind an address or enter your Delivery ID above and click Trace My Delivery.',
+  refreshDeliveryStatus: 'Refresh Status',
   boundAddressDeliveryMsg:
     'Address bound with this Delivery ID. Your route map photo will appear here once delivery starts.',
   aboutTagline: 'Tradition in Your Hands',
@@ -861,8 +879,8 @@ const HI_COPY: StorefrontCopy = {
   expectedDelivery: 'अनुमानित डिलीवरी:',
   orderWord: 'ऑर्डर',
   trackingWord: 'ट्रैकिंग',
-  hideCourierDetails: 'कूरियर विवरण छिपाएँ',
-  trackWithCourier: 'कूरियर से ट्रैक करें',
+  hideCourierDetails: 'डिलीवरी मैप और विवरण छिपाएँ',
+  trackWithCourier: 'मेरी डिलीवरी ट्रेस करें',
   updating: 'अपडेट हो रहा है...',
   simulateNextMilestone: 'अगला चरण अपडेट करें',
   shipmentSummary: 'शिपमेंट सारांश',
@@ -922,7 +940,16 @@ const HI_COPY: StorefrontCopy = {
   recentDeliveryCheckpoints: 'इस डिलीवरी आईडी के सभी चरण',
   yourOrderTrackingCodes: 'आपकी ऑर्डर डिलीवरी आईडी',
   savedDeliveryIdsLabel: 'आपकी डिलीवरी आईडी',
-  trackThisDeliveryBtn: 'डिलीवरी ट्रैक करें',
+  trackThisDeliveryBtn: 'मेरी डिलीवरी ट्रेस करें',
+  traceMyDelivery: 'मेरी डिलीवरी ट्रेस करें',
+  deliveryProgressTitle: 'लाइव डिलीवरी स्थिति और रूट मैप',
+  stageStartDelivery: 'डिलीवरी शुरू (Start delivery)',
+  stageTenPercent: 'कंपनी से 10% डिलीवरी (10% delivery from company)',
+  stageMiddleWay: 'कंपनी और पते के बीच रास्ते में (Middle way)',
+  stageArriveDoorstep: 'दरवाज़े पर पहुँचा (Arrive door step)',
+  loadingTrackingMsg: 'लाइव डिलीवरी स्थिति और रूट मैप लोड हो रहा है...',
+  noTrackingUpdatesYet: 'अभी कोई सक्रिय डिलीवरी रूट मैप नहीं है। अपनी डिलीवरी आईडी दर्ज करें और मेरी डिलीवरी ट्रेस करें पर क्लिक करें।',
+  refreshDeliveryStatus: 'स्थिति रिफ़्रेश करें',
   boundAddressDeliveryMsg:
     'पता इस डिलीवरी आईडी से जुड़ गया है। डिलीवरी शुरू होने पर आपका रूट मैप फ़ोटो यहाँ दिखाई देगा।',
   aboutTagline: 'परंपरा आपके हाथों में',

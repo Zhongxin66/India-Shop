@@ -1066,6 +1066,7 @@ interface CheckoutViewProps {
     shippingName: string;
     shippingAddress: string;
     paymentMethod: string;
+    addressId?: string;
   }) => Promise<void>;
 }
 
@@ -1167,6 +1168,7 @@ export function CheckoutView({
         shippingName: activeAddress.recipientName,
         shippingAddress: `${activeAddress.street}, ${activeAddress.city} - ${activeAddress.postalCode}`,
         paymentMethod,
+        addressId: activeAddress.id,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Could not place order.';

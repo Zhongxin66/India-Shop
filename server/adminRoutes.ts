@@ -1227,6 +1227,15 @@ adminRouter.post('/addresses/:id/tracking-photo', (req, res) => {
     addr.delivery_id ||
     addr.latest_tracking_code ||
     `BD-${crypto.randomInt(1000000, 9999999)}`;
+
+  if (!addr.delivery_id && trackingCode) {
+    db.prepare('UPDATE addresses SET delivery_id = ? WHERE id = ? AND user_id = ?').run(
+      trackingCode,
+      addr.id,
+      addr.user_id
+    );
+  }
+
   const courierName = 'Company Storage Dispatch';
   const productTitle = `Company Storage → ${addr.city} (${addr.postal_code})`;
   const recipientPhone = addr.address_phone || addr.user_phone || '';
@@ -1278,6 +1287,36 @@ adminRouter.post('/addresses/:id/tracking-photo', (req, res) => {
     courierName,
     productTitle,
     photoUrl,
+    capturedAt
+  );
+
+  const syncedOrderStatus =
+    checkpointStage === 'Arrive door step' || checkpointStage === 'Doorstep Delivered'
+      ? 'Delivered'
+      : checkpointStage === '10% delivery from company' ||
+          checkpointStage === 'Middle way from company and user address' ||
+          checkpointStage === 'Regional Transit Hub' ||
+          checkpointStage === 'Out for Delivery'
+        ? 'Shipped'
+        : checkpointStage === 'Start delivery' || checkpointStage === 'Origin Dispatch Hub'
+          ? 'Packed'
+          : null;
+
+  if (syncedOrderStatus) {
+    db.prepare(
+      `UPDATE orders SET status = ?
+       WHERE user_id = ? AND (LOWER(TRIM(tracking_code)) = LOWER(?) OR LOWER(TRIM(tracking_code)) = LOWER(?))`
+    ).run(syncedOrderStatus, addr.user_id, trackingCode, addr.delivery_id || trackingCode);
+  }
+
+  db.prepare(
+    `INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
+     VALUES (?, ?, ?, ?, 0, ?)`
+  ).run(
+    crypto.randomUUID(),
+    addr.user_id,
+    `Delivery Update: ${checkpointStage}`,
+    `Delivery ID ${trackingCode} updated to "${checkpointStage}" (${companyOrigin} → ${addr.city}). Open Trace My Delivery to view live status and map.`,
     capturedAt
   );
 

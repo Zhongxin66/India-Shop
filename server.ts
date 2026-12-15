@@ -1201,7 +1201,35 @@ app.post('/api/orders', requireAuth, (req: AuthedRequest, res) => {
   const shipping = calculateShipping(subtotal);
   const total = subtotal + shipping;
   const orderNumber = `KK-${crypto.randomInt(10000, 99999)}`;
-  const trackingCode = `BD-${crypto.randomInt(1000000, 9999999)}`;
+  const requestedAddressId = cleanText(req.body?.addressId, 64);
+  const addressRows = db
+    .prepare(
+      `SELECT id, delivery_id, street, city, postal_code, is_default
+       FROM addresses WHERE user_id = ? ORDER BY is_default DESC, created_at DESC`
+    )
+    .all(userId) as Array<{
+    id: string;
+    delivery_id: string;
+    street: string;
+    city: string;
+    postal_code: string;
+    is_default: number;
+  }>;
+
+  const matchedAddressForOrder =
+    (requestedAddressId
+      ? addressRows.find((a) => a.id === requestedAddressId)
+      : undefined) ||
+    addressRows.find(
+      (a) =>
+        shippingAddress.toLowerCase().includes(a.street.toLowerCase()) &&
+        shippingAddress.toLowerCase().includes(a.postal_code.toLowerCase())
+    ) ||
+    addressRows[0];
+
+  const trackingCode =
+    matchedAddressForOrder?.delivery_id?.trim() ||
+    `BD-${crypto.randomInt(1000000, 9999999)}`;
   const now = new Date().toISOString();
   const expectedDelivery = formatExpectedDelivery(4);
 
@@ -1276,105 +1304,38 @@ app.post('/api/orders/:id/advance', requireAuth, (req: AuthedRequest, res) => {
   res.json({ order: updated });
 });
 
-// Lookup Delivery Tracking details & backend-generated map photo by Delivery ID
-app.get('/api/tracking/lookup', requireAuth, (req: AuthedRequest, res) => {
-  const userId = req.authUser!.id;
-  const deliveryId = cleanText(req.query.deliveryId, 64);
-  if (deliveryId.length < 2) {
-    res.status(400).json({ error: 'Please enter a valid Delivery ID.' });
-    return;
-  }
+interface TrackingPhotoRow {
+  id: string;
+  address_id: string;
+  user_id: string;
+  tracking_code: string;
+  checkpoint_stage: string;
+  company_origin: string;
+  hub_location: string;
+  courier_name: string;
+  product_title: string;
+  photo_url: string;
+  captured_at: string;
+  recipient_name: string;
+  address_phone: string;
+  user_phone: string;
+  street: string;
+  city: string;
+  postal_code: string;
+}
 
-  const orderById = db
-    .prepare(
-      `SELECT id, tracking_code FROM orders
-       WHERE user_id = ? AND (LOWER(TRIM(id)) = LOWER(?) OR LOWER(TRIM(tracking_code)) = LOWER(?))
-       ORDER BY created_at DESC LIMIT 1`
-    )
-    .get(userId, deliveryId, deliveryId) as
-    | { id: string; tracking_code: string }
-    | undefined;
-
-  const addressByDeliveryId = db
-    .prepare(
-      `SELECT id, label, recipient_name, street, city, postal_code, phone, delivery_id, is_default
-       FROM addresses
-       WHERE user_id = ? AND LOWER(TRIM(delivery_id)) = LOWER(?)
-       ORDER BY is_default DESC, created_at DESC LIMIT 1`
-    )
-    .get(userId, deliveryId) as
-    | {
-        id: string;
-        label: string;
-        recipient_name: string;
-        street: string;
-        city: string;
-        postal_code: string;
-        phone: string;
-        delivery_id: string;
-        is_default: number;
-      }
-    | undefined;
-
-  const resolvedOrderTrackingCode = orderById?.tracking_code ?? '';
-  const resolvedAddressId = addressByDeliveryId?.id ?? '';
-
-  const photoRows = db
-    .prepare(
-      `SELECT
-        tp.id, tp.address_id, tp.user_id, tp.tracking_code, tp.checkpoint_stage,
-        tp.company_origin, tp.hub_location, tp.courier_name, tp.product_title, tp.photo_url, tp.captured_at,
-        a.recipient_name, a.phone AS address_phone, u.phone AS user_phone, a.street, a.city, a.postal_code
-      FROM tracking_photos tp
-      INNER JOIN addresses a ON a.id = tp.address_id
-      INNER JOIN users u ON u.id = tp.user_id
-      WHERE tp.user_id = ?
-        AND (
-          LOWER(TRIM(tp.tracking_code)) = LOWER(?)
-          OR LOWER(TRIM(tp.id)) = LOWER(?)
-          OR (? != '' AND LOWER(TRIM(tp.tracking_code)) = LOWER(?))
-          OR (? != '' AND tp.address_id = ?)
-        )
-      ORDER BY tp.captured_at DESC
-      LIMIT 20`
-    )
-    .all(
-      userId,
-      deliveryId,
-      deliveryId,
-      resolvedOrderTrackingCode,
-      resolvedOrderTrackingCode,
-      resolvedAddressId,
-      resolvedAddressId
-    ) as Array<{
-    id: string;
-    address_id: string;
-    user_id: string;
-    tracking_code: string;
-    checkpoint_stage: string;
-    company_origin: string;
-    hub_location: string;
-    courier_name: string;
-    product_title: string;
-    photo_url: string;
-    captured_at: string;
-    recipient_name: string;
-    address_phone: string;
-    user_phone: string;
-    street: string;
-    city: string;
-    postal_code: string;
-  }>;
-
+function hydrateTrackingPhotoRows(photoRows: TrackingPhotoRow[]) {
   const resolvedUploadsDir = path.resolve(uploadsDir);
-  const photos = photoRows.map((r) => {
+  return photoRows.map((r) => {
     const visibleUserPhone = r.user_phone.startsWith('fb:') ? '' : r.user_phone;
     const recipientPhone = r.address_phone || visibleUserPhone || '';
     const companyOrigin = r.company_origin || 'Company Storage (Jaipur)';
     let photoUrl = r.photo_url;
 
     const matchUpload = /^\/uploads\/([a-zA-Z0-9._-]+)$/.exec(photoUrl);
-    const filename = matchUpload ? matchUpload[1] : `track-map-${r.id.replace(/[^a-zA-Z0-9_-]/g, '_')}.svg`;
+    const filename = matchUpload
+      ? matchUpload[1]
+      : `track-map-${r.id.replace(/[^a-zA-Z0-9_-]/g, '_')}.svg`;
     const targetMapPath = path.resolve(resolvedUploadsDir, filename);
     if (targetMapPath.startsWith(resolvedUploadsDir + path.sep) && !fs.existsSync(targetMapPath)) {
       const svgMarkup = generateTrackingRouteMapSvg({
@@ -1414,7 +1375,174 @@ app.get('/api/tracking/lookup', requireAuth, (req: AuthedRequest, res) => {
       postalCode: r.postal_code,
     };
   });
+}
 
+// Get latest delivery tracking updates, photos, and bound addresses for the current user
+app.get('/api/tracking/my', requireAuth, (req: AuthedRequest, res) => {
+  const userId = req.authUser!.id;
+  const photoRows = db
+    .prepare(
+      `SELECT
+        tp.id, tp.address_id, tp.user_id, tp.tracking_code, tp.checkpoint_stage,
+        tp.company_origin, tp.hub_location, tp.courier_name, tp.product_title, tp.photo_url, tp.captured_at,
+        a.recipient_name, a.phone AS address_phone, u.phone AS user_phone, a.street, a.city, a.postal_code
+      FROM tracking_photos tp
+      INNER JOIN addresses a ON a.id = tp.address_id
+      INNER JOIN users u ON u.id = tp.user_id
+      WHERE tp.user_id = ?
+      ORDER BY tp.captured_at DESC
+      LIMIT 25`
+    )
+    .all(userId) as unknown as TrackingPhotoRow[];
+
+  const photos = hydrateTrackingPhotoRows(photoRows);
+  const latestPhoto = photos[0] ?? null;
+  const latestOrders = mapOrderRows(userId);
+
+  const addressRows = db
+    .prepare(
+      `SELECT id, label, recipient_name, street, city, postal_code, phone, delivery_id, is_default
+       FROM addresses WHERE user_id = ? ORDER BY is_default DESC, created_at DESC`
+    )
+    .all(userId) as Array<{
+    id: string;
+    label: string;
+    recipient_name: string;
+    street: string;
+    city: string;
+    postal_code: string;
+    phone: string;
+    delivery_id: string;
+    is_default: number;
+  }>;
+
+  const primaryAddress =
+    (latestPhoto ? addressRows.find((a) => a.id === latestPhoto.addressId) : undefined) ??
+    addressRows[0] ??
+    null;
+
+  res.json({
+    deliveryId: latestPhoto?.trackingCode || primaryAddress?.delivery_id || latestOrders[0]?.trackingCode || '',
+    photo: latestPhoto,
+    photos,
+    order: latestOrders[0] ?? null,
+    address: primaryAddress
+      ? {
+          id: primaryAddress.id,
+          label: primaryAddress.label,
+          recipientName: primaryAddress.recipient_name,
+          street: primaryAddress.street,
+          city: primaryAddress.city,
+          postalCode: primaryAddress.postal_code,
+          phone: primaryAddress.phone,
+          deliveryId: primaryAddress.delivery_id,
+          isDefault: Boolean(primaryAddress.is_default),
+        }
+      : null,
+  });
+});
+
+// Lookup Delivery Tracking details & backend-generated map photo by Delivery ID
+app.get('/api/tracking/lookup', requireAuth, (req: AuthedRequest, res) => {
+  const userId = req.authUser!.id;
+  const deliveryId = cleanText(req.query.deliveryId, 64);
+  if (deliveryId.length < 2) {
+    res.status(400).json({ error: 'Please enter a valid Delivery ID.' });
+    return;
+  }
+
+  const orderById = db
+    .prepare(
+      `SELECT id, tracking_code, shipping_address FROM orders
+       WHERE user_id = ? AND (LOWER(TRIM(id)) = LOWER(?) OR LOWER(TRIM(tracking_code)) = LOWER(?))
+       ORDER BY created_at DESC LIMIT 1`
+    )
+    .get(userId, deliveryId, deliveryId) as
+    | { id: string; tracking_code: string; shipping_address: string }
+    | undefined;
+
+  let addressByDeliveryId = db
+    .prepare(
+      `SELECT id, label, recipient_name, street, city, postal_code, phone, delivery_id, is_default
+       FROM addresses
+       WHERE user_id = ? AND LOWER(TRIM(delivery_id)) = LOWER(?)
+       ORDER BY is_default DESC, created_at DESC LIMIT 1`
+    )
+    .get(userId, deliveryId) as
+    | {
+        id: string;
+        label: string;
+        recipient_name: string;
+        street: string;
+        city: string;
+        postal_code: string;
+        phone: string;
+        delivery_id: string;
+        is_default: number;
+      }
+    | undefined;
+
+  if (!addressByDeliveryId && orderById) {
+    const userAddrs = db
+      .prepare(
+        `SELECT id, label, recipient_name, street, city, postal_code, phone, delivery_id, is_default
+         FROM addresses WHERE user_id = ? ORDER BY is_default DESC, created_at DESC`
+      )
+      .all(userId) as Array<{
+      id: string;
+      label: string;
+      recipient_name: string;
+      street: string;
+      city: string;
+      postal_code: string;
+      phone: string;
+      delivery_id: string;
+      is_default: number;
+    }>;
+    const shipLower = orderById.shipping_address.toLowerCase();
+    addressByDeliveryId =
+      userAddrs.find(
+        (a) =>
+          shipLower.includes(a.street.toLowerCase()) &&
+          shipLower.includes(a.postal_code.toLowerCase())
+      ) ||
+      userAddrs.find((a) => a.delivery_id.toLowerCase() === orderById.tracking_code.toLowerCase()) ||
+      userAddrs[0];
+  }
+
+  const resolvedOrderTrackingCode = orderById?.tracking_code ?? '';
+  const resolvedAddressId = addressByDeliveryId?.id ?? '';
+
+  const photoRows = db
+    .prepare(
+      `SELECT
+        tp.id, tp.address_id, tp.user_id, tp.tracking_code, tp.checkpoint_stage,
+        tp.company_origin, tp.hub_location, tp.courier_name, tp.product_title, tp.photo_url, tp.captured_at,
+        a.recipient_name, a.phone AS address_phone, u.phone AS user_phone, a.street, a.city, a.postal_code
+      FROM tracking_photos tp
+      INNER JOIN addresses a ON a.id = tp.address_id
+      INNER JOIN users u ON u.id = tp.user_id
+      WHERE tp.user_id = ?
+        AND (
+          LOWER(TRIM(tp.tracking_code)) = LOWER(?)
+          OR LOWER(TRIM(tp.id)) = LOWER(?)
+          OR (? != '' AND LOWER(TRIM(tp.tracking_code)) = LOWER(?))
+          OR (? != '' AND tp.address_id = ?)
+        )
+      ORDER BY tp.captured_at DESC
+      LIMIT 20`
+    )
+    .all(
+      userId,
+      deliveryId,
+      deliveryId,
+      resolvedOrderTrackingCode,
+      resolvedOrderTrackingCode,
+      resolvedAddressId,
+      resolvedAddressId
+    ) as unknown as TrackingPhotoRow[];
+
+  const photos = hydrateTrackingPhotoRows(photoRows);
   const matchedOrder = orderById ? mapOrderRows(userId, orderById.id)[0] ?? null : null;
   const matchedAddress = addressByDeliveryId
     ? {

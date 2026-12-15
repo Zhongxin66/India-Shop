@@ -899,6 +899,7 @@ export default function App() {
     shippingName: string;
     shippingAddress: string;
     paymentMethod: string;
+    addressId?: string;
   }) {
     const previousCart = [...cartItems];
     const res = await api.createOrder(payload);

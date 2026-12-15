@@ -224,6 +224,7 @@ export const api = {
     shippingName: string;
     shippingAddress: string;
     paymentMethod: string;
+    addressId?: string;
   }) {
     return apiRequest<{ order: Order }>('/api/orders', {
       method: 'POST',
@@ -236,6 +237,16 @@ export const api = {
       `/api/orders/${encodeURIComponent(orderId)}/advance`,
       { method: 'POST' }
     );
+  },
+
+  getMyDeliveryTracking() {
+    return apiRequest<{
+      deliveryId: string;
+      photo: TrackingPointPhoto | null;
+      photos: TrackingPointPhoto[];
+      order: Order | null;
+      address?: Address | null;
+    }>('/api/tracking/my');
   },
 
   lookupDeliveryTracking(deliveryId: string) {
