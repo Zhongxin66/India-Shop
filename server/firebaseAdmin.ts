@@ -25,7 +25,6 @@ export interface FirestoreUserProfileSnapshot {
   creditScore: number;
   balance: number;
   accountStatus: 'active' | 'frozen';
-  orderOutcomeMode: 'win' | 'lose';
   createdAt: string;
 }
 
@@ -121,8 +120,6 @@ export async function fetchUserCloudProfileWithIdToken(
     const balance = Math.max(-10000000, Math.min(10000000, rawBalance));
     const statusRaw = readStringField(fields, 'accountStatus');
     const accountStatus = statusRaw === 'frozen' ? 'frozen' : 'active';
-    const outcomeRaw = readStringField(fields, 'orderOutcomeMode');
-    const orderOutcomeMode = outcomeRaw === 'lose' ? 'lose' : 'win';
 
     return {
       uid: firebaseUid,
@@ -135,7 +132,6 @@ export async function fetchUserCloudProfileWithIdToken(
       creditScore,
       balance,
       accountStatus,
-      orderOutcomeMode,
       createdAt: readTimestampField(fields, 'createdAt'),
     };
   } catch {

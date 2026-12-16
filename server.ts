@@ -86,13 +86,13 @@ function formatExpectedDelivery(daysFromNow: number): string {
 
 function generateUniqueAddressDeliveryId(): string {
   for (let i = 0; i < 8; i += 1) {
-    const candidate = `BD-${crypto.randomInt(1000000, 9999999)}`;
+    const candidate = `KK-${crypto.randomInt(1000000, 9999999)}`;
     const existing = db
       .prepare('SELECT id FROM addresses WHERE delivery_id = ?')
       .get(candidate);
     if (!existing) return candidate;
   }
-  return `BD-${crypto.randomInt(1000000, 9999999)}${crypto.randomInt(10, 99)}`;
+  return `KK-${crypto.randomInt(1000000, 9999999)}${crypto.randomInt(10, 99)}`;
 }
 
 // Admin routes
@@ -220,7 +220,6 @@ app.post('/api/auth/register', (req, res) => {
       creditScore: 100,
       balance: 0,
       accountStatus: 'active',
-      orderOutcomeMode: 'win',
       createdAt: now,
     },
   });
@@ -240,7 +239,7 @@ app.post('/api/auth/login', (req, res) => {
 
   const row = db
     .prepare(
-      `SELECT id, name, email, phone, password_hash, default_payment_method, vip_level, credit_score, balance, account_status, order_outcome_mode, created_at
+      `SELECT id, name, email, phone, password_hash, default_payment_method, vip_level, credit_score, balance, account_status, created_at
        FROM users WHERE phone = ?`
     )
     .get(normalizedPhone) as
@@ -255,7 +254,6 @@ app.post('/api/auth/login', (req, res) => {
         credit_score: number;
         balance: number;
         account_status: string;
-        order_outcome_mode: string;
         created_at: string;
       }
     | undefined;
@@ -266,7 +264,6 @@ app.post('/api/auth/login', (req, res) => {
   }
 
   const accountStatus = row.account_status === 'frozen' ? 'frozen' : 'active';
-  const orderOutcomeMode = row.order_outcome_mode === 'lose' ? 'lose' : 'win';
   const token = signAuthToken(row.id, row.phone);
   res.json({
     token,
@@ -280,7 +277,6 @@ app.post('/api/auth/login', (req, res) => {
       creditScore: typeof row.credit_score === 'number' ? row.credit_score : 100,
       balance: typeof row.balance === 'number' ? row.balance : 0,
       accountStatus,
-      orderOutcomeMode,
       createdAt: row.created_at,
     },
   });
@@ -319,7 +315,7 @@ app.post('/api/auth/firebase', async (req, res) => {
 
   let row = db
     .prepare(
-      `SELECT id, name, email, phone, default_payment_method, vip_level, credit_score, balance, account_status, order_outcome_mode, created_at
+      `SELECT id, name, email, phone, default_payment_method, vip_level, credit_score, balance, account_status, created_at
        FROM users WHERE firebase_uid = ?`
     )
     .get(firebaseUid) as
@@ -333,7 +329,6 @@ app.post('/api/auth/firebase', async (req, res) => {
         credit_score: number;
         balance: number;
         account_status: string;
-        order_outcome_mode: string;
         created_at: string;
       }
     | undefined;
@@ -409,14 +404,12 @@ app.post('/api/auth/firebase', async (req, res) => {
     const resolvedCreditScore = cloudProfile?.creditScore ?? 100;
     const resolvedBalance = cloudProfile?.balance ?? 0;
     const resolvedAccountStatus = cloudProfile?.accountStatus ?? 'active';
-    const resolvedOrderOutcomeMode =
-      cloudProfile?.orderOutcomeMode === 'lose' ? 'lose' : 'win';
 
     db.prepare(
       `INSERT INTO users (
         id, name, email, phone, password_hash, default_payment_method,
-        vip_level, credit_score, balance, account_status, order_outcome_mode, firebase_uid, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        vip_level, credit_score, balance, account_status, firebase_uid, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       candidateUserId,
       resolvedName,
@@ -428,7 +421,6 @@ app.post('/api/auth/firebase', async (req, res) => {
       resolvedCreditScore,
       resolvedBalance,
       resolvedAccountStatus,
-      resolvedOrderOutcomeMode,
       firebaseUid,
       resolvedCreatedAt
     );
@@ -459,7 +451,6 @@ app.post('/api/auth/firebase', async (req, res) => {
         creditScore: resolvedCreditScore,
         balance: resolvedBalance,
         accountStatus: resolvedAccountStatus,
-        orderOutcomeMode: resolvedOrderOutcomeMode,
         createdAt: resolvedCreatedAt,
       },
     });
@@ -472,7 +463,6 @@ app.post('/api/auth/firebase', async (req, res) => {
   }
 
   const accountStatus = row.account_status === 'frozen' ? 'frozen' : 'active';
-  const orderOutcomeMode = row.order_outcome_mode === 'lose' ? 'lose' : 'win';
   const token = signAuthToken(row.id, row.phone);
   res.json({
     token,
@@ -486,7 +476,6 @@ app.post('/api/auth/firebase', async (req, res) => {
       creditScore: typeof row.credit_score === 'number' ? row.credit_score : 100,
       balance: typeof row.balance === 'number' ? row.balance : 0,
       accountStatus,
-      orderOutcomeMode,
       createdAt: row.created_at,
     },
   });
@@ -592,9 +581,6 @@ function mapCommissionOrderRows(userId: string, singleId?: string) {
       quantity: number;
     }>;
 
-    const outcome: 'win' | 'lose' =
-      row.outcome === 'lose' || row.commission_earned < 0 ? 'lose' : 'win';
-
     return {
       id: row.id,
       packageId: row.package_id,
@@ -603,7 +589,6 @@ function mapCommissionOrderRows(userId: string, singleId?: string) {
       subtotal: row.subtotal,
       commissionEarned: row.commission_earned,
       itemCount: row.item_count,
-      outcome,
       createdAt: row.created_at,
       items: items.map((item) => {
         const product = getProductFromDb(item.product_id);
@@ -672,24 +657,19 @@ app.post('/api/auth/claim-commission', requireAuth, (req: AuthedRequest, res) =>
   }
 
   const userRow = db
-    .prepare('SELECT balance, order_outcome_mode FROM users WHERE id = ?')
-    .get(userId) as { balance: number; order_outcome_mode?: string } | undefined;
+    .prepare('SELECT balance FROM users WHERE id = ?')
+    .get(userId) as { balance: number } | undefined;
   const currentBalance =
     typeof userRow?.balance === 'number' && Number.isFinite(userRow.balance)
       ? userRow.balance
       : 0;
-  const orderOutcomeMode: 'win' | 'lose' =
-    userRow?.order_outcome_mode === 'lose' ? 'lose' : 'win';
 
-  if (orderOutcomeMode === 'win' && currentBalance < subtotal) {
+  if (currentBalance < subtotal) {
     res.status(400).json({ error: 'Not enough balance' });
     return;
   }
 
-  const commissionEarned =
-    orderOutcomeMode === 'lose'
-      ? -Math.round(subtotal * 100) / 100
-      : Math.round(subtotal * selectedPackage.rate * 100) / 100;
+  const commissionEarned = Math.round(subtotal * selectedPackage.rate * 100) / 100;
   const nextBalance = Math.max(
     -10000000,
     Math.min(10000000, Math.round((currentBalance + commissionEarned) * 100) / 100)
@@ -702,7 +682,7 @@ app.post('/api/auth/claim-commission', requireAuth, (req: AuthedRequest, res) =>
     `INSERT INTO commission_orders (
       id, user_id, package_id, package_title, commission_percent,
       subtotal, commission_earned, item_count, outcome, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'win', ?)`
   ).run(
     historyId,
     userId,
@@ -712,7 +692,6 @@ app.post('/api/auth/claim-commission', requireAuth, (req: AuthedRequest, res) =>
     subtotal,
     commissionEarned,
     itemCount,
-    orderOutcomeMode,
     now
   );
 
@@ -732,14 +711,8 @@ app.post('/api/auth/claim-commission', requireAuth, (req: AuthedRequest, res) =>
     );
   }
 
-  const notificationTitle =
-    orderOutcomeMode === 'lose'
-      ? `Order Amount Deducted (${selectedPackage.title})`
-      : `${selectedPackage.percent}% Commission Credited (${selectedPackage.title})`;
-  const notificationMessage =
-    orderOutcomeMode === 'lose'
-      ? `-₹${Math.abs(commissionEarned).toLocaleString('en-IN')} was deducted from your KalaKart balance.`
-      : `₹${commissionEarned.toLocaleString('en-IN')} was added to your KalaKart balance.`;
+  const notificationTitle = `${selectedPackage.percent}% Commission Credited (${selectedPackage.title})`;
+  const notificationMessage = `₹${commissionEarned.toLocaleString('en-IN')} was added to your KalaKart balance.`;
 
   db.prepare(
     `INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
@@ -751,13 +724,10 @@ app.post('/api/auth/claim-commission', requireAuth, (req: AuthedRequest, res) =>
   res.json({
     commissionEarned,
     commissionPercent: selectedPackage.percent,
-    orderOutcomeMode,
-    outcome: orderOutcomeMode,
     balanceDelta: commissionEarned,
     user: {
       ...req.authUser!,
       balance: nextBalance,
-      orderOutcomeMode,
     },
     historyEntry,
   });
@@ -835,7 +805,7 @@ app.post('/api/addresses', requireAuth, (req: AuthedRequest, res) => {
   const id = crypto.randomUUID();
   const requestedDeliveryId = cleanText(req.body?.deliveryId, 32).toUpperCase();
   const canReuseRequested =
-    /^BD-[A-Z0-9-]{4,24}$/.test(requestedDeliveryId) &&
+    /^(?:KK|BD)-[A-Z0-9-]{4,24}$/.test(requestedDeliveryId) &&
     !db.prepare('SELECT id FROM addresses WHERE delivery_id = ?').get(requestedDeliveryId);
   const deliveryId = canReuseRequested
     ? requestedDeliveryId
@@ -1229,7 +1199,7 @@ app.post('/api/orders', requireAuth, (req: AuthedRequest, res) => {
 
   const trackingCode =
     matchedAddressForOrder?.delivery_id?.trim() ||
-    `BD-${crypto.randomInt(1000000, 9999999)}`;
+    `KK-${crypto.randomInt(1000000, 9999999)}`;
   const now = new Date().toISOString();
   const expectedDelivery = formatExpectedDelivery(4);
 
@@ -1237,7 +1207,7 @@ app.post('/api/orders', requireAuth, (req: AuthedRequest, res) => {
     `INSERT INTO orders (
       id, user_id, status, subtotal, shipping, total, payment_method,
       shipping_name, shipping_address, courier_name, tracking_code, expected_delivery, created_at
-    ) VALUES (?, ?, 'Order Placed', ?, ?, ?, ?, ?, ?, 'BlueDart Artisan Express', ?, ?, ?)`
+    ) VALUES (?, ?, 'Order Placed', ?, ?, ?, ?, ?, ?, 'Kalakart', ?, ?, ?)`
   ).run(
     orderNumber,
     userId,

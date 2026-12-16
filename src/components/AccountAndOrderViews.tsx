@@ -43,7 +43,6 @@ import {
   ProductMedia,
 } from './ArtisanalArtwork';
 import { AuthPanel } from './AuthPanel';
-import { LanguageSwitcher } from './LanguageSwitcher';
 
 const TRACK_STAGES = ['Order Placed', 'Packed', 'Shipped', 'Delivered'] as const;
 
@@ -813,13 +812,6 @@ export function ProfileView({
               </div>
             </div>
           </section>
-
-          <div className="bg-white rounded-2xl border border-[#E7DACB] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs sm:text-sm font-medium text-[#5A423B]">
-              {t.languageLabel}
-            </span>
-            <LanguageSwitcher variant="surface" />
-          </div>
 
           {/* Clean Navigation Menu */}
           <section className="bg-white rounded-3xl border border-[#E7DACB] overflow-hidden divide-y divide-[#F2E7DA]">

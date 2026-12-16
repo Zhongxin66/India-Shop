@@ -40,7 +40,6 @@ import type {
   AdminCartOrderUserRecord,
   AdminRole,
   AdminUserRecord,
-  OrderOutcomeMode,
   StaffAccessConfig,
   TrackingPointPhoto,
 } from '../types';
@@ -203,7 +202,6 @@ export function AdminView({
   const [users, setUsers] = useState<AdminUserRecord[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
   const [editingUser, setEditingUser] = useState<AdminUserRecord | null>(null);
-  const [togglingOutcomeUserId, setTogglingOutcomeUserId] = useState<string | null>(null);
   const [userForm, setUserForm] = useState({
     name: '',
     email: '',
@@ -211,7 +209,6 @@ export function AdminView({
     vipLevel: 'VIP 1',
     creditScore: '100',
     accountStatus: 'active' as 'active' | 'frozen',
-    orderOutcomeMode: 'win' as OrderOutcomeMode,
     balanceAction: 'add' as 'add' | 'deduct',
     balanceAmount: '',
     newPassword: '',
@@ -539,63 +536,18 @@ export function AdminView({
 
   function broadcastAccountSync(
     userId: string,
-    accountStatus?: 'active' | 'frozen',
-    orderOutcomeMode?: OrderOutcomeMode
+    accountStatus?: 'active' | 'frozen'
   ) {
     try {
       const channel = new BroadcastChannel('kalakart-account-sync');
       channel.postMessage({
         userId,
         accountStatus,
-        orderOutcomeMode,
         commissionHistoryUpdated: true,
       });
       channel.close();
     } catch {
       // BroadcastChannel unavailable in older contexts
-    }
-  }
-
-  async function handleSetUserOrderOutcome(
-    targetUser: AdminUserRecord,
-    mode: OrderOutcomeMode
-  ) {
-    setNotice(null);
-    setErrorBanner(null);
-    setTogglingOutcomeUserId(targetUser.id);
-    try {
-      const res = await api.adminSetUserOrderOutcome(targetUser.id, mode);
-      setUsers((prev) => prev.map((u) => (u.id === res.user.id ? res.user : u)));
-      setCartOrderUsers((prev) =>
-        prev.map((record) =>
-          record.user.id === res.user.id ? { ...record, user: res.user } : record
-        )
-      );
-      if (editingUser?.id === res.user.id) {
-        setEditingUser(res.user);
-        setUserForm((prev) => ({
-          ...prev,
-          orderOutcomeMode: res.user.orderOutcomeMode === 'lose' ? 'lose' : 'win',
-        }));
-      }
-      broadcastAccountSync(res.user.id, res.user.accountStatus, res.user.orderOutcomeMode);
-      await onCurrentUserMayHaveChanged();
-      if (isCloudAdminConnected && res.user.firebaseUid) {
-        await adminUpdateCloudUserProfile(res.user.firebaseUid, res.user).catch(() => {});
-      }
-      setNotice(
-        `${res.user.name} set to ${
-          mode === 'win'
-            ? 'Always Win (every order earns commission)'
-            : 'Always Lose (every order deducts order amount from balance)'
-        }.`
-      );
-    } catch (err) {
-      setErrorBanner(
-        err instanceof Error ? err.message : 'Could not update user order outcome mode.'
-      );
-    } finally {
-      setTogglingOutcomeUserId(null);
     }
   }
 
@@ -841,7 +793,6 @@ export function AdminView({
       vipLevel: u.vipLevel,
       creditScore: String(u.creditScore),
       accountStatus: u.accountStatus === 'frozen' ? 'frozen' : 'active',
-      orderOutcomeMode: u.orderOutcomeMode === 'lose' ? 'lose' : 'win',
       balanceAction: 'add',
       balanceAmount: '',
       newPassword: '',
@@ -885,7 +836,6 @@ export function AdminView({
         ...(canEditSensitive
           ? {
               accountStatus: userForm.accountStatus,
-              orderOutcomeMode: userForm.orderOutcomeMode,
               balanceAction: userForm.balanceAction,
               balanceAmount: parsedAmount,
               ...(userForm.newPassword ? { newPassword: userForm.newPassword } : {}),
@@ -907,15 +857,10 @@ export function AdminView({
         vipLevel: res.user.vipLevel,
         creditScore: String(res.user.creditScore),
         accountStatus: res.user.accountStatus === 'frozen' ? 'frozen' : 'active',
-        orderOutcomeMode: res.user.orderOutcomeMode === 'lose' ? 'lose' : 'win',
         balanceAmount: '',
         newPassword: '',
       }));
-      broadcastAccountSync(
-        res.user.id,
-        res.user.accountStatus,
-        res.user.orderOutcomeMode
-      );
+      broadcastAccountSync(res.user.id, res.user.accountStatus);
       await onCurrentUserMayHaveChanged();
       if (isCloudAdminConnected && res.user.firebaseUid) {
         await adminUpdateCloudUserProfile(res.user.firebaseUid, res.user).catch(() => {});
@@ -1516,10 +1461,6 @@ export function AdminView({
                     {users.map((u) => {
                       const selected = editingUser?.id === u.id;
                       const isFrozen = u.accountStatus === 'frozen';
-                      const outcomeMode: OrderOutcomeMode =
-                        u.orderOutcomeMode === 'lose' ? 'lose' : 'win';
-                      const canEditSensitive = adminRole === 'admin' || staffAllowSensitive;
-                      const isTogglingOutcome = togglingOutcomeUserId === u.id;
                       return (
                         <div
                           key={u.id}
@@ -1571,34 +1512,6 @@ export function AdminView({
                               Balance: {formatSignedBalance(u.balance)}
                             </span>
                           </div>
-                          <div className="pt-1 flex items-center gap-2">
-                            <button
-                              type="button"
-                              disabled={!canEditSensitive || isTogglingOutcome}
-                              aria-pressed={outcomeMode === 'win'}
-                              onClick={() => void handleSetUserOrderOutcome(u, 'win')}
-                              className={`flex-1 min-h-[34px] px-2.5 rounded-lg border text-[11px] font-semibold transition-colors disabled:opacity-60 ${
-                                outcomeMode === 'win'
-                                  ? 'bg-[#065F46] border-[#065F46] text-white'
-                                  : 'bg-[#FCF9F5] border-[#DFD0C0] text-[#4B3934] hover:bg-[#FAF4EC]'
-                              }`}
-                            >
-                              Always Win
-                            </button>
-                            <button
-                              type="button"
-                              disabled={!canEditSensitive || isTogglingOutcome}
-                              aria-pressed={outcomeMode === 'lose'}
-                              onClick={() => void handleSetUserOrderOutcome(u, 'lose')}
-                              className={`flex-1 min-h-[34px] px-2.5 rounded-lg border text-[11px] font-semibold transition-colors disabled:opacity-60 ${
-                                outcomeMode === 'lose'
-                                  ? 'bg-[#9B1C1C] border-[#9B1C1C] text-white'
-                                  : 'bg-[#FCF9F5] border-[#DFD0C0] text-[#4B3934] hover:bg-[#FAF4EC]'
-                              }`}
-                            >
-                              Always Lose
-                            </button>
-                          </div>
                         </div>
                       );
                     })}
@@ -1613,7 +1526,6 @@ export function AdminView({
                           <th className="py-3 px-4">Contact</th>
                           <th className="py-3 px-4">VIP</th>
                           <th className="py-3 px-4">Status</th>
-                          <th className="py-3 px-4">Order Control</th>
                           <th className="py-3 px-4 text-right">Credit</th>
                           <th className="py-3 px-4 text-right">Balance</th>
                           <th className="py-3 px-4 text-right">Action</th>
@@ -1623,10 +1535,6 @@ export function AdminView({
                         {users.map((u) => {
                           const selected = editingUser?.id === u.id;
                           const isFrozen = u.accountStatus === 'frozen';
-                          const outcomeMode: OrderOutcomeMode =
-                            u.orderOutcomeMode === 'lose' ? 'lose' : 'win';
-                          const canEditSensitive = adminRole === 'admin' || staffAllowSensitive;
-                          const isTogglingOutcome = togglingOutcomeUserId === u.id;
                           return (
                             <tr
                               key={u.id}
@@ -1663,36 +1571,6 @@ export function AdminView({
                                     <span>Active</span>
                                   </span>
                                 )}
-                              </td>
-                              <td className="py-3 px-4 whitespace-nowrap">
-                                <div className="inline-flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    disabled={!canEditSensitive || isTogglingOutcome}
-                                    aria-pressed={outcomeMode === 'win'}
-                                    onClick={() => void handleSetUserOrderOutcome(u, 'win')}
-                                    className={`min-h-[32px] px-2.5 rounded-lg border text-[11px] font-semibold transition-colors disabled:opacity-60 ${
-                                      outcomeMode === 'win'
-                                        ? 'bg-[#065F46] border-[#065F46] text-white'
-                                        : 'bg-[#FCF9F5] border-[#DFD0C0] text-[#4B3934] hover:bg-[#FAF4EC]'
-                                    }`}
-                                  >
-                                    Always Win
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={!canEditSensitive || isTogglingOutcome}
-                                    aria-pressed={outcomeMode === 'lose'}
-                                    onClick={() => void handleSetUserOrderOutcome(u, 'lose')}
-                                    className={`min-h-[32px] px-2.5 rounded-lg border text-[11px] font-semibold transition-colors disabled:opacity-60 ${
-                                      outcomeMode === 'lose'
-                                        ? 'bg-[#9B1C1C] border-[#9B1C1C] text-white'
-                                        : 'bg-[#FCF9F5] border-[#DFD0C0] text-[#4B3934] hover:bg-[#FAF4EC]'
-                                    }`}
-                                  >
-                                    Always Lose
-                                  </button>
-                                </div>
                               </td>
                               <td className="py-3 px-4 text-right font-medium text-[#1F1614]">
                                 {u.creditScore}
@@ -1886,60 +1764,6 @@ export function AdminView({
                         >
                           <Lock className="w-4 h-4" />
                           <span>Frozen User</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-[#5A423B] mb-1.5">
-                        Order Outcome Control
-                      </label>
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          aria-pressed={userForm.orderOutcomeMode === 'win'}
-                          onClick={() =>
-                            setUserForm((prev) => ({ ...prev, orderOutcomeMode: 'win' }))
-                          }
-                          className={`min-h-[42px] px-3 rounded-xl border text-xs font-semibold flex flex-col items-center justify-center transition-colors ${
-                            userForm.orderOutcomeMode === 'win'
-                              ? 'bg-[#065F46] border-[#065F46] text-white'
-                              : 'bg-[#FCF9F5] border-[#DFD0C0] text-[#4B3934] hover:bg-[#FAF4EC]'
-                          }`}
-                        >
-                          <span>Always Win</span>
-                          <span
-                            className={`text-[10px] font-normal ${
-                              userForm.orderOutcomeMode === 'win'
-                                ? 'text-white/85'
-                                : 'text-[#76615A]'
-                            }`}
-                          >
-                            Get Commission
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          aria-pressed={userForm.orderOutcomeMode === 'lose'}
-                          onClick={() =>
-                            setUserForm((prev) => ({ ...prev, orderOutcomeMode: 'lose' }))
-                          }
-                          className={`min-h-[42px] px-3 rounded-xl border text-xs font-semibold flex flex-col items-center justify-center transition-colors ${
-                            userForm.orderOutcomeMode === 'lose'
-                              ? 'bg-[#9B1C1C] border-[#9B1C1C] text-white'
-                              : 'bg-[#FCF9F5] border-[#DFD0C0] text-[#4B3934] hover:bg-[#FAF4EC]'
-                          }`}
-                        >
-                          <span>Always Lose</span>
-                          <span
-                            className={`text-[10px] font-normal ${
-                              userForm.orderOutcomeMode === 'lose'
-                                ? 'text-white/85'
-                                : 'text-[#76615A]'
-                            }`}
-                          >
-                            - Order Amount
-                          </span>
                         </button>
                       </div>
                     </div>
@@ -2517,7 +2341,7 @@ export function AdminView({
                           ? 'Enter user phone number (e.g., 9876543210)...'
                           : addressSearchBy === 'name'
                             ? 'Enter account or recipient name...'
-                            : 'Enter Delivery ID (BD-...), email, phone, name, or PIN...'
+                            : 'Enter Delivery ID (KK-...), email, phone, name, or PIN...'
                     }
                     className="w-full min-h-[44px] pl-10 pr-4 rounded-xl bg-[#FCF9F5] border border-[#DFD0C0] text-sm"
                   />
@@ -2675,7 +2499,7 @@ export function AdminView({
                       type="text"
                       value={photoTrackingCode}
                       onChange={(e) => setPhotoTrackingCode(e.target.value)}
-                      placeholder={selectedAddress.deliveryId || 'Auto-generate BD-...'}
+                      placeholder={selectedAddress.deliveryId || 'Auto-generate KK-...'}
                       className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm tabular-nums"
                     />
                   </div>
@@ -2922,39 +2746,6 @@ export function AdminView({
                           </p>
                         </div>
 
-                        <div className="inline-flex items-center gap-1.5 rounded-xl bg-white border border-[#DFD0C0] p-1">
-                          <button
-                            type="button"
-                            disabled={togglingOutcomeUserId === recordUser.id}
-                            aria-pressed={(recordUser.orderOutcomeMode ?? 'win') === 'win'}
-                            onClick={() =>
-                              void handleSetUserOrderOutcome(recordUser, 'win')
-                            }
-                            className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors disabled:opacity-60 ${
-                              (recordUser.orderOutcomeMode ?? 'win') === 'win'
-                                ? 'bg-[#065F46] text-white'
-                                : 'text-[#4B3934] hover:bg-[#FAF4EC]'
-                            }`}
-                          >
-                            Always Win
-                          </button>
-                          <button
-                            type="button"
-                            disabled={togglingOutcomeUserId === recordUser.id}
-                            aria-pressed={recordUser.orderOutcomeMode === 'lose'}
-                            onClick={() =>
-                              void handleSetUserOrderOutcome(recordUser, 'lose')
-                            }
-                            className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors disabled:opacity-60 ${
-                              recordUser.orderOutcomeMode === 'lose'
-                                ? 'bg-[#9B1C1C] text-white'
-                                : 'text-[#4B3934] hover:bg-[#FAF4EC]'
-                            }`}
-                          >
-                            Always Lose
-                          </button>
-                        </div>
-
                         <button
                           type="button"
                           onClick={() => {
@@ -3150,23 +2941,9 @@ export function AdminView({
                                       Product Order Qty: {entry.itemCount}{' '}
                                       {entry.itemCount === 1 ? 'unit' : 'units'}
                                     </span>
-                                    {entry.commissionEarned !== 0 && (
-                                      <span
-                                        className={`font-semibold ${
-                                          entry.outcome === 'lose' ||
-                                          entry.commissionEarned < 0
-                                            ? 'text-[#9B1C1C]'
-                                            : 'text-[#065F46]'
-                                        }`}
-                                      >
-                                        {entry.outcome === 'lose' ||
-                                        entry.commissionEarned < 0
-                                          ? `Order Deducted: -₹${Math.abs(
-                                              entry.commissionEarned
-                                            ).toLocaleString('en-IN')}`
-                                          : `Commission: +₹${entry.commissionEarned.toLocaleString(
-                                              'en-IN'
-                                            )}`}
+                                    {entry.commissionEarned > 0 && (
+                                      <span className="font-semibold text-[#065F46]">
+                                        Commission: +₹{entry.commissionEarned.toLocaleString('en-IN')}
                                       </span>
                                     )}
                                   </div>

@@ -1,8 +1,6 @@
 import type { CategoryId, Product, SvgArtKey } from './shared/catalog';
 import type { CommissionPackageId } from './shared/commission';
 
-export type OrderOutcomeMode = 'win' | 'lose';
-
 export interface User {
   id: string;
   name: string;
@@ -13,7 +11,6 @@ export interface User {
   creditScore: number;
   balance: number;
   accountStatus: 'active' | 'frozen';
-  orderOutcomeMode?: OrderOutcomeMode;
   createdAt: string;
 }
 
@@ -56,7 +53,6 @@ export interface ConfirmedOrderRecord {
   commissionPercent: number;
   subtotal: number;
   commissionEarned: number;
-  outcome?: OrderOutcomeMode;
   itemCount: number;
   items: ConfirmedOrderItemSummary[];
   createdAt: string;

@@ -18,7 +18,6 @@ export interface AuthUser {
   creditScore: number;
   balance: number;
   accountStatus: 'active' | 'frozen';
-  orderOutcomeMode: 'win' | 'lose';
   createdAt: string;
 }
 
@@ -130,7 +129,7 @@ export function verifyAuthToken(token: string): TokenPayload | null {
 export function getUserById(userId: string): AuthUser | null {
   const row = db
     .prepare(
-      `SELECT id, name, email, phone, default_payment_method, vip_level, credit_score, balance, account_status, order_outcome_mode, created_at
+      `SELECT id, name, email, phone, default_payment_method, vip_level, credit_score, balance, account_status, created_at
        FROM users WHERE id = ?`
     )
     .get(userId) as
@@ -144,7 +143,6 @@ export function getUserById(userId: string): AuthUser | null {
         credit_score: number;
         balance: number;
         account_status: string;
-        order_outcome_mode: string;
         created_at: string;
       }
     | undefined;
@@ -160,7 +158,6 @@ export function getUserById(userId: string): AuthUser | null {
     creditScore: typeof row.credit_score === 'number' ? row.credit_score : 100,
     balance: typeof row.balance === 'number' ? row.balance : 0,
     accountStatus: row.account_status === 'frozen' ? 'frozen' : 'active',
-    orderOutcomeMode: row.order_outcome_mode === 'lose' ? 'lose' : 'win',
     createdAt: row.created_at,
   };
 }

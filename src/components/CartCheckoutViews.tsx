@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
@@ -33,7 +32,6 @@ import type {
   Address,
   ConfirmedOrderRecord,
   HydratedCartItem,
-  OrderOutcomeMode,
   User,
   WishlistEntry,
 } from '../types';
@@ -599,8 +597,6 @@ export function CartView({
                 .join(', ');
               const codesLine = entry.items.map((item) => item.code).join(', ');
 
-              const isLoseEntry = entry.outcome === 'lose' || entry.commissionEarned < 0;
-
               return (
                 <article
                   key={entry.id}
@@ -638,8 +634,7 @@ export function CartView({
                   <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-4">
                     <div className="min-w-0">
                       <p className="text-[11px] sm:text-xs text-[#6B1A1E] font-semibold truncate tabular-nums">
-                        {entry.id} · {entry.packageTitle} ·{' '}
-                        {isLoseEntry ? t.minusWord : `${entry.commissionPercent}%`}
+                        {entry.id} · {entry.packageTitle} · {entry.commissionPercent}%
                       </p>
                       {linkedProduct ? (
                         <button
@@ -660,14 +655,8 @@ export function CartView({
                     </div>
 
                     <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-center gap-1.5 shrink-0 tabular-nums">
-                      <span
-                        className={`text-sm sm:text-base font-bold ${
-                          isLoseEntry ? 'text-[#9B1C1C]' : 'text-[#065F46]'
-                        }`}
-                      >
-                        {isLoseEntry
-                          ? `-₹${formatInr(Math.abs(entry.commissionEarned))}`
-                          : `+₹${formatInr(entry.commissionEarned)}`}
+                      <span className="text-sm sm:text-base font-bold text-[#065F46]">
+                        +₹{formatInr(entry.commissionEarned)}
                       </span>
                       <span className="text-[11px] text-[#76615A] whitespace-nowrap">
                         {t.confirmedWord} {formatSavedTime(entry.createdAt)}
@@ -832,7 +821,6 @@ export function CommissionPackageModal({
 interface OrderCountdownModalProps {
   items: HydratedCartItem[];
   commissionPackage: CommissionPackage;
-  orderOutcomeMode?: OrderOutcomeMode;
   onClose: () => void;
   onCompleteDone: () => void;
 }
@@ -853,7 +841,6 @@ function formatInr(amount: number): string {
 export function OrderCountdownModal({
   items,
   commissionPackage,
-  orderOutcomeMode = 'win',
   onClose,
   onCompleteDone,
 }: OrderCountdownModalProps) {
@@ -877,7 +864,6 @@ export function OrderCountdownModal({
     Math.round(productSubtotal * commissionPackage.rate * 100) / 100;
   const progressPercent = Math.round(((30 - secondsLeft) / 30) * 100);
   const isComplete = secondsLeft === 0;
-  const isLoseMode = orderOutcomeMode === 'lose';
 
   return (
     <div
@@ -952,58 +938,35 @@ export function OrderCountdownModal({
           </div>
         ) : (
           <div className="text-center space-y-5 pt-2">
-            {isLoseMode ? (
-              <div className="w-14 h-14 rounded-2xl bg-[#FDF2F2] border border-[#F2C6C6] flex items-center justify-center mx-auto">
-                <AlertTriangle className="w-7 h-7 text-[#9B1C1C]" />
-              </div>
-            ) : (
-              <div className="w-14 h-14 rounded-2xl bg-[#ECFDF5] border border-[#A7F3D0] flex items-center justify-center mx-auto">
-                <CheckCircle2 className="w-7 h-7 text-[#065F46]" />
-              </div>
-            )}
+            <div className="w-14 h-14 rounded-2xl bg-[#ECFDF5] border border-[#A7F3D0] flex items-center justify-center mx-auto">
+              <CheckCircle2 className="w-7 h-7 text-[#065F46]" />
+            </div>
 
             <div>
               <h2
                 id="order-countdown-title"
-                className={`font-display text-2xl sm:text-3xl font-bold ${
-                  isLoseMode ? 'text-[#9B1C1C]' : 'text-[#1F1614]'
-                }`}
+                className="font-display text-2xl sm:text-3xl font-bold text-[#1F1614]"
               >
-                {isLoseMode ? t.orderDeductedTitle : t.orderConfirmedTitle}
+                {t.orderConfirmedTitle}
               </h2>
               <p className="text-sm text-[#5A423B] mt-1">
                 {t.countdownCompletePrefix} (<span className="font-mono tabular-nums">00:00</span>).{' '}
-                {locPkg.title}
-                {!isLoseMode ? ` (${commissionPackage.percent}%)` : ''}
+                {locPkg.title} ({commissionPackage.percent}%)
               </p>
             </div>
 
-            {/* Outcome Highlight Card */}
-            {isLoseMode ? (
-              <div className="rounded-2xl bg-[#9B1C1C] text-white p-5 space-y-1.5 tabular-nums">
-                <p className="text-xs font-medium text-[#FECACA]">
-                  {t.orderDeductedLabel}
-                </p>
-                <p className="text-4xl font-bold tracking-tight">
-                  -₹{formatInr(productSubtotal)}
-                </p>
-                <p className="text-xs text-[#FEE2E2]">
-                  ₹{formatInr(productSubtotal)} {t.deductedFromBalanceSuffix}
-                </p>
-              </div>
-            ) : (
-              <div className="rounded-2xl bg-[#6B1A1E] text-white p-5 space-y-1.5 tabular-nums">
-                <p className="text-xs font-medium text-[#F3D8A4]">
-                  {locPkg.title} · {commissionPackage.percent}% {t.commissionEarnedLabel}
-                </p>
-                <p className="text-4xl font-bold tracking-tight">
-                  +₹{formatInr(totalCommission)}
-                </p>
-                <p className="text-xs text-[#F7E8D8]/85">
-                  {commissionPackage.percent}% {t.ofWord} ₹{formatInr(productSubtotal)} {t.productPriceLower}
-                </p>
-              </div>
-            )}
+            {/* Commission Highlight Card */}
+            <div className="rounded-2xl bg-[#6B1A1E] text-white p-5 space-y-1.5 tabular-nums">
+              <p className="text-xs font-medium text-[#F3D8A4]">
+                {locPkg.title} · {commissionPackage.percent}% {t.commissionEarnedLabel}
+              </p>
+              <p className="text-4xl font-bold tracking-tight">
+                +₹{formatInr(totalCommission)}
+              </p>
+              <p className="text-xs text-[#F7E8D8]/85">
+                {commissionPackage.percent}% {t.ofWord} ₹{formatInr(productSubtotal)} {t.productPriceLower}
+              </p>
+            </div>
 
             {/* Per-Product Breakdown */}
             <div className="rounded-2xl bg-[#FAF4EC] border border-[#E7DACB] p-4 text-left space-y-2.5 max-h-48 overflow-y-auto">
@@ -1026,15 +989,9 @@ export function OrderCountdownModal({
                         {t.priceWord}: ₹{formatInr(linePrice)}
                       </p>
                     </div>
-                    {isLoseMode ? (
-                      <span className="font-bold text-[#9B1C1C] whitespace-nowrap shrink-0">
-                        -₹{formatInr(linePrice)}
-                      </span>
-                    ) : (
-                      <span className="font-bold text-[#065F46] whitespace-nowrap shrink-0">
-                        +₹{formatInr(lineCommission)} ({commissionPackage.percent}%)
-                      </span>
-                    )}
+                    <span className="font-bold text-[#065F46] whitespace-nowrap shrink-0">
+                      +₹{formatInr(lineCommission)} ({commissionPackage.percent}%)
+                    </span>
                   </div>
                 );
               })}

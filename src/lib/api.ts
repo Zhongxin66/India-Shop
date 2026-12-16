@@ -10,7 +10,6 @@ import type {
   CartItem,
   ConfirmedOrderRecord,
   Order,
-  OrderOutcomeMode,
   StaffAccessConfig,
   TrackingPointPhoto,
   User,
@@ -278,8 +277,6 @@ export const api = {
     return apiRequest<{
       commissionEarned: number;
       commissionPercent: number;
-      orderOutcomeMode?: OrderOutcomeMode;
-      outcome?: OrderOutcomeMode;
       balanceDelta?: number;
       user: User;
       historyEntry: ConfirmedOrderRecord;
@@ -361,7 +358,6 @@ export const api = {
       vipLevel: string;
       creditScore: number;
       accountStatus?: 'active' | 'frozen';
-      orderOutcomeMode?: OrderOutcomeMode;
       balanceAction?: 'add' | 'deduct';
       balanceAmount?: number;
       newPassword?: string;
@@ -372,17 +368,6 @@ export const api = {
       {
         method: 'PATCH',
         body: JSON.stringify(payload),
-      },
-      true
-    );
-  },
-
-  adminSetUserOrderOutcome(id: string, orderOutcomeMode: OrderOutcomeMode) {
-    return apiRequest<{ user: AdminUserRecord }>(
-      `/api/admin/users/${encodeURIComponent(id)}/order-outcome`,
-      {
-        method: 'PATCH',
-        body: JSON.stringify({ orderOutcomeMode }),
       },
       true
     );

@@ -215,11 +215,11 @@ const addressesMissingDeliveryId = db
   .prepare("SELECT id FROM addresses WHERE delivery_id IS NULL OR TRIM(delivery_id) = ''")
   .all() as Array<{ id: string }>;
 for (const row of addressesMissingDeliveryId) {
-  let candidate = `BD-${crypto.randomInt(1000000, 9999999)}`;
+  let candidate = `KK-${crypto.randomInt(1000000, 9999999)}`;
   while (
     db.prepare('SELECT id FROM addresses WHERE delivery_id = ?').get(candidate)
   ) {
-    candidate = `BD-${crypto.randomInt(1000000, 9999999)}`;
+    candidate = `KK-${crypto.randomInt(1000000, 9999999)}`;
   }
   db.prepare('UPDATE addresses SET delivery_id = ? WHERE id = ?').run(candidate, row.id);
 }

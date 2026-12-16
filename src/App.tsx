@@ -118,7 +118,6 @@ export default function App() {
         if (!prev) return me.user;
         if (
           prev.accountStatus === me.user.accountStatus &&
-          prev.orderOutcomeMode === me.user.orderOutcomeMode &&
           prev.balance === me.user.balance &&
           prev.vipLevel === me.user.vipLevel &&
           prev.creditScore === me.user.creditScore &&
@@ -826,8 +825,7 @@ export default function App() {
       );
       const latestUser = await refreshUserAndGet();
       const latestBalance = latestUser?.balance ?? 0;
-      const latestOutcomeMode = latestUser?.orderOutcomeMode ?? 'win';
-      if (latestOutcomeMode !== 'lose' && latestBalance < productSubtotal) {
+      if (latestBalance < productSubtotal) {
         setPackageModalError(t.notEnoughBalanceToast);
         setCartOrderError(t.notEnoughBalanceToast);
         showToast(t.notEnoughBalanceToast);
@@ -1374,7 +1372,6 @@ export default function App() {
           <OrderCountdownModal
             items={hydratedCart}
             commissionPackage={activeCommissionPackage}
-            orderOutcomeMode={user?.orderOutcomeMode ?? 'win'}
             onClose={() => setShowConfirmCountdown(false)}
             onCompleteDone={async () => {
               setShowConfirmCountdown(false);
@@ -1399,19 +1396,11 @@ export default function App() {
                   }
                   const notifRes = await api.getNotifications();
                   setNotifications(notifRes.notifications);
-                  const isLoseOutcome =
-                    res.orderOutcomeMode === 'lose' ||
-                    res.outcome === 'lose' ||
-                    res.commissionEarned < 0;
                   const absDelta = Math.abs(res.commissionEarned).toLocaleString('en-IN');
                   showToast(
-                    isLoseOutcome
-                      ? lang === 'hi'
-                        ? `ऑर्डर कन्फर्म! आपके बैलेंस से -₹${absDelta} काटा गया।`
-                        : `Order confirmed! -₹${absDelta} deducted from your balance.`
-                      : lang === 'hi'
-                        ? `ऑर्डर कन्फर्म (${activeCommissionPackage.percent}%)! ₹${absDelta} आपके बैलेंस में जोड़ा गया।`
-                        : `Order confirmed (${activeCommissionPackage.percent}%)! ₹${absDelta} added to your balance.`
+                    lang === 'hi'
+                      ? `ऑर्डर कन्फर्म (${activeCommissionPackage.percent}%)! ₹${absDelta} आपके बैलेंस में जोड़ा गया।`
+                      : `Order confirmed (${activeCommissionPackage.percent}%)! ₹${absDelta} added to your balance.`
                   );
                 } catch (err) {
                   const message =
@@ -1434,7 +1423,6 @@ export default function App() {
                   subtotal,
                   commissionEarned,
                   itemCount: hydratedCart.reduce((sum, item) => sum + item.quantity, 0),
-                  outcome: 'win',
                   createdAt: new Date().toISOString(),
                   items: hydratedCart.map(({ product, quantity }) => ({
                     productId: product.id,

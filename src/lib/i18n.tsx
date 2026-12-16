@@ -294,10 +294,6 @@ export interface StorefrontCopy {
   orderConfirmedTitle: string;
   countdownCompletePrefix: string;
   commissionEarnedLabel: string;
-  orderDeductedTitle: string;
-  orderDeductedLabel: string;
-  deductedFromBalanceSuffix: string;
-  minusWord: string;
   ofWord: string;
   productPriceLower: string;
   productBreakdown: string;
@@ -566,10 +562,6 @@ const EN_COPY: StorefrontCopy = {
   orderConfirmedTitle: 'Order Confirmed',
   countdownCompletePrefix: 'Countdown complete',
   commissionEarnedLabel: 'Commission Earned',
-  orderDeductedTitle: 'Order Deducted',
-  orderDeductedLabel: 'Deducted from Balance',
-  deductedFromBalanceSuffix: 'deducted from your balance',
-  minusWord: 'Deducted',
   ofWord: 'of',
   productPriceLower: 'product price',
   productBreakdown: 'Product Breakdown',
@@ -647,7 +639,7 @@ const EN_COPY: StorefrontCopy = {
   trackingDeliverySubtitle:
     'Enter your Delivery ID to view your shipment route map photo and delivery details.',
   deliveryIdLabel: 'Delivery ID',
-  deliveryIdPlaceholder: 'Enter Delivery ID (e.g., BD-1234567)...',
+  deliveryIdPlaceholder: 'Enter Delivery ID (e.g., KK-1234567)...',
   searchingDelivery: 'Searching...',
   deliveryNotFoundMsg: 'No delivery details found for that Delivery ID.',
   deliveryRoutePhotoTitle: 'Delivery Route Map Photo',
@@ -844,10 +836,6 @@ const HI_COPY: StorefrontCopy = {
   orderConfirmedTitle: 'ऑर्डर कन्फर्म हुआ',
   countdownCompletePrefix: 'काउंटडाउन पूरा हुआ',
   commissionEarnedLabel: 'अर्जित कमीशन',
-  orderDeductedTitle: 'ऑर्डर राशि कटी',
-  orderDeductedLabel: 'बैलेंस से कटौती',
-  deductedFromBalanceSuffix: 'आपके बैलेंस से काटे गए',
-  minusWord: 'कटौती',
   ofWord: 'का',
   productPriceLower: 'उत्पाद मूल्य',
   productBreakdown: 'उत्पाद विवरण',
@@ -924,7 +912,7 @@ const HI_COPY: StorefrontCopy = {
   trackingDeliverySubtitle:
     'अपनी शिपमेंट रूट मैप फ़ोटो और डिलीवरी विवरण देखने के लिए अपनी डिलीवरी आईडी दर्ज करें।',
   deliveryIdLabel: 'डिलीवरी आईडी',
-  deliveryIdPlaceholder: 'डिलीवरी आईडी दर्ज करें (जैसे BD-1234567)...',
+  deliveryIdPlaceholder: 'डिलीवरी आईडी दर्ज करें (जैसे KK-1234567)...',
   searchingDelivery: 'खोज रहे हैं...',
   deliveryNotFoundMsg: 'इस डिलीवरी आईडी के लिए कोई डिलीवरी विवरण नहीं मिला।',
   deliveryRoutePhotoTitle: 'डिलीवरी रूट मैप फ़ोटो',
