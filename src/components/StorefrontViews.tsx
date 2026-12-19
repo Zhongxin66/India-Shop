@@ -3,11 +3,13 @@ import {
   ArrowLeft,
   ArrowRight,
   Bell,
+  Building2,
   Check,
   ChevronLeft,
   ChevronRight,
   Heart,
   Leaf,
+  MapPin,
   Minus,
   Plus,
   Search,
@@ -24,6 +26,7 @@ import {
   type CategoryId,
   type Product,
 } from '../shared/catalog';
+import { useBranding } from '../lib/branding';
 import { useLanguage } from '../lib/i18n';
 import type { SelectedCategoryFilter, User } from '../types';
 import { KalaKartLotusLogo, ProductMedia } from './ArtisanalArtwork';
@@ -72,6 +75,7 @@ export function HomeView({
   onOpenProfile,
 }: HomeViewProps) {
   const { t, categoryLabel, heroSlideCopy, productCopy } = useLanguage();
+  const { branding } = useBranding();
   const [justAddedId, setJustAddedId] = useState<string | null>(null);
   const [heroSlideIndex, setHeroSlideIndex] = useState(0);
   const [heroPaused, setHeroPaused] = useState(false);
@@ -142,7 +146,7 @@ export function HomeView({
                   <KalaKartLotusLogo className="w-8 h-8 sm:w-9 sm:h-9 shrink-0" />
                   <div className="min-w-0">
                     <span className="font-display text-xl sm:text-2xl font-bold tracking-tight text-white block leading-none truncate">
-                      KalaKart
+                      {branding.companyName}
                     </span>
                     <span className="text-[11px] sm:text-xs text-[#F3D8A4] block truncate">
                       {t.handmadeInIndia}
@@ -153,7 +157,7 @@ export function HomeView({
                   <button
                     type="button"
                     onClick={user ? onOpenProfile : onOpenAuth}
-                    className="min-h-[40px] px-3 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-semibold text-white whitespace-nowrap transition-colors"
+                    className="min-h-[44px] px-4 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-semibold text-white whitespace-nowrap transition-colors"
                   >
                     {user ? user.name.split(' ')[0] : t.signIn}
                   </button>
@@ -161,11 +165,11 @@ export function HomeView({
                     type="button"
                     onClick={onOpenNotifications}
                     aria-label={t.notificationsTitle}
-                    className="relative min-w-[40px] min-h-[40px] rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors"
+                    className="relative min-w-[44px] min-h-[44px] rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors"
                   >
                     <Bell className="w-5 h-5 text-white" />
                     {unreadNotifications > 0 && (
-                      <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[#E6A82E]" />
+                      <span className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-[#E6A82E]" />
                     )}
                   </button>
                 </div>
@@ -188,7 +192,7 @@ export function HomeView({
                     const el = document.getElementById('featured-collection');
                     el?.scrollIntoView({ behavior: 'smooth' });
                   }}
-                  className="inline-flex items-center gap-2 min-h-[46px] px-6 py-2.5 rounded-full bg-[#6B1A1E] border border-[#E6A82E]/50 hover:bg-[#822227] text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 shadow-sm"
+                  className="inline-flex items-center gap-2 min-h-[48px] px-7 py-2.5 rounded-full bg-[#6B1A1E] border border-[#E6A82E]/50 hover:bg-[#822227] text-white text-sm sm:text-base font-semibold transition-colors whitespace-nowrap shrink-0 shadow-sm"
                 >
                   <span>{t.shopNow}</span>
                   <ArrowRight className="w-4 h-4" />
@@ -325,7 +329,7 @@ export function HomeView({
           <button
             type="button"
             onClick={onOpenCategories}
-            className="inline-flex items-center gap-1 min-h-[40px] px-2 text-sm font-medium text-[#6B1A1E] hover:underline whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 min-h-[40px] px-3.5 rounded-xl border border-[#DFD0C0] bg-white hover:bg-[#FAF4EC] text-xs sm:text-sm font-semibold text-[#6B1A1E] transition-colors whitespace-nowrap shrink-0"
           >
             <span>{t.seeAll}</span>
             <ChevronRight className="w-4 h-4" />
@@ -392,7 +396,7 @@ export function HomeView({
                   onSelectCategory('All');
                   onSearchChange('');
                 }}
-                className="text-xs font-semibold text-[#6B1A1E] hover:underline whitespace-nowrap shrink-0"
+                className="min-h-[38px] px-3 rounded-xl border border-[#DFD0C0] bg-white hover:bg-[#FAF4EC] text-xs font-semibold text-[#6B1A1E] transition-colors whitespace-nowrap shrink-0"
               >
                 {t.resetFilter}
               </button>
@@ -402,7 +406,7 @@ export function HomeView({
             <button
               type="button"
               onClick={onOpenCategories}
-              className="inline-flex items-center gap-1 min-h-[40px] px-2 text-sm font-medium text-[#6B1A1E] hover:underline whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 min-h-[40px] px-3.5 rounded-xl border border-[#DFD0C0] bg-white hover:bg-[#FAF4EC] text-xs sm:text-sm font-semibold text-[#6B1A1E] transition-colors whitespace-nowrap shrink-0"
             >
               <span>{t.seeAll}</span>
               <ChevronRight className="w-4 h-4" />
@@ -483,20 +487,19 @@ export function HomeView({
                       </button>
                     </div>
 
-                    <div className="space-y-2">
-                      <div className="flex flex-wrap items-baseline gap-1.5 sm:gap-2 tabular-nums">
-                        <span className="text-base sm:text-lg font-bold text-[#1F1614]">
-                          ₹{product.price.toLocaleString('en-IN')}
-                        </span>
-                        {product.originalPrice && (
-                          <span className="text-xs text-[#8C746C] line-through">
-                            ₹{product.originalPrice.toLocaleString('en-IN')}
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 tabular-nums">
+                        <div className="flex flex-wrap items-baseline gap-1.5 sm:gap-2">
+                          <span className="text-base sm:text-lg font-bold text-[#1F1614]">
+                            ₹{product.price.toLocaleString('en-IN')}
                           </span>
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-1 text-xs text-[#5A423B] tabular-nums">
+                          {product.originalPrice && (
+                            <span className="text-xs text-[#8C746C] line-through">
+                              ₹{product.originalPrice.toLocaleString('en-IN')}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 text-xs text-[#5A423B]">
                           <Star className="w-3.5 h-3.5 fill-[#E6A82E] text-[#E6A82E]" />
                           <span className="font-semibold text-[#1F1614]">
                             {product.rating}
@@ -505,33 +508,37 @@ export function HomeView({
                             ({formatReviewCount(product.reviewCount)})
                           </span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const added = await onAddToCart(product);
-                            if (added === false) return;
-                            setJustAddedId(product.id);
-                            window.setTimeout(() => {
-                              setJustAddedId((curr) => (curr === product.id ? null : curr));
-                            }, 1400);
-                          }}
-                          aria-label={`${t.add} ${loc.title}`}
-                          className={`min-h-[40px] px-3.5 rounded-lg text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
-                            justAddedId === product.id
-                              ? 'bg-[#2D6A4F] hover:bg-[#23533D]'
-                              : 'bg-[#6B1A1E] hover:bg-[#541216]'
-                          }`}
-                        >
-                          {justAddedId === product.id ? (
-                            <>
-                              <Check className="w-3.5 h-3.5" />
-                              <span>{t.added}</span>
-                            </>
-                          ) : (
-                            <span>{t.add}</span>
-                          )}
-                        </button>
                       </div>
+
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const added = await onAddToCart(product);
+                          if (added === false) return;
+                          setJustAddedId(product.id);
+                          window.setTimeout(() => {
+                            setJustAddedId((curr) => (curr === product.id ? null : curr));
+                          }, 1400);
+                        }}
+                        aria-label={`${t.addToCart} ${loc.title}`}
+                        className={`w-full min-h-[44px] px-4 rounded-xl text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap inline-flex items-center justify-center gap-2 ${
+                          justAddedId === product.id
+                            ? 'bg-[#2D6A4F] hover:bg-[#23533D]'
+                            : 'bg-[#6B1A1E] hover:bg-[#541216]'
+                        }`}
+                      >
+                        {justAddedId === product.id ? (
+                          <>
+                            <Check className="w-4 h-4" />
+                            <span>{t.addedToCart}</span>
+                          </>
+                        ) : (
+                          <>
+                            <ShoppingCart className="w-4 h-4" />
+                            <span>{t.addToCart}</span>
+                          </>
+                        )}
+                      </button>
                     </div>
                   </div>
                 </article>
@@ -573,6 +580,42 @@ export function HomeView({
             <h3 className="text-sm font-bold text-[#1F1614]">{t.heritageArtisansTitle}</h3>
             <p className="text-xs text-[#6B544D] mt-1 leading-relaxed">
               {t.heritageArtisansDesc}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Company Detail */}
+      <section className="rounded-3xl bg-white border border-[#E7DACB] p-6 sm:p-8 space-y-5">
+        <div className="flex items-center gap-2.5 border-b border-[#EFE4D6] pb-3.5">
+          <div className="w-9 h-9 rounded-xl bg-[#FAF4EC] border border-[#E7DACB] flex items-center justify-center shrink-0">
+            <Building2 className="w-4 h-4 text-[#6B1A1E]" />
+          </div>
+          <h2 className="text-base sm:text-lg font-bold text-[#1F1614]">
+            Company Detail
+          </h2>
+        </div>
+
+        <div className="grid md:grid-cols-2 gap-5 text-xs sm:text-sm text-[#4B3934] leading-relaxed">
+          <div className="space-y-1.5">
+            <p className="font-semibold text-[#1F1614]">Registered Entity</p>
+            <p>
+              Kalakart (kalakarts.com): Listed on Tracxn under Hawk Kreations Private
+              Limited (incorporated June 8, 2021; CIN: U74999UP2021PTC147081),
+              registered at 4/228 Vijayant Khand, Gomtinagar, Lucknow, Uttar Pradesh
+              226010, India.
+            </p>
+          </div>
+
+          <div className="space-y-1.5 md:border-l md:border-[#EFE4D6] md:pl-5">
+            <div className="flex items-center gap-1.5 font-semibold text-[#1F1614]">
+              <MapPin className="w-4 h-4 text-[#6B1A1E] shrink-0" />
+              <span>Company Address</span>
+            </div>
+            <p>
+              H2, 107, Lane No. 2, Sri Satyasai Enclave, Khandagiri, Bhubaneswar,
+              Odisha 751002, India (also listed in filings as HIG-2/107, Satyasai
+              Enclave near AMRI Hospital, Khandagiri, Khordha, 751030)
             </p>
           </div>
         </div>
@@ -639,9 +682,10 @@ export function CategoriesView({
           type="button"
           onClick={onBack}
           aria-label={t.goBack}
-          className="min-w-[44px] min-h-[44px] rounded-xl hover:bg-white/10 flex items-center justify-center transition-colors shrink-0"
+          className="min-h-[44px] px-3 rounded-xl hover:bg-white/10 inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold transition-colors shrink-0"
         >
-          <ArrowLeft className="w-5 h-5" />
+          <ArrowLeft className="w-4 h-4" />
+          <span>{t.backBtn}</span>
         </button>
         <h1 className="text-base sm:text-lg font-semibold truncate">{t.indianHandmadeCollection}</h1>
         <span className="text-xs font-medium text-[#F3D8A4] pr-1 sm:pr-2 tabular-nums whitespace-nowrap shrink-0">
@@ -666,7 +710,7 @@ export function CategoriesView({
           <button
             type="button"
             onClick={() => setActiveCategory('All')}
-            className={`min-h-[40px] px-4 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            className={`min-h-[44px] px-4 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
               activeCategory === 'All'
                 ? 'bg-[#6B1A1E] text-white'
                 : 'bg-white border border-[#E7DACB] text-[#5A423B] hover:bg-[#F3E9DC]'
@@ -679,7 +723,7 @@ export function CategoriesView({
               key={cat.id}
               type="button"
               onClick={() => setActiveCategory(cat.id)}
-              className={`min-h-[40px] px-4 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              className={`min-h-[44px] px-4 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 activeCategory === cat.id
                   ? 'bg-[#6B1A1E] text-white'
                   : 'bg-white border border-[#E7DACB] text-[#5A423B] hover:bg-[#F3E9DC]'
@@ -798,9 +842,9 @@ export function CategoriesView({
                           type="button"
                           onClick={() => setProductQty(product.id, qty - 1)}
                           aria-label={`Decrease ${loc.title}`}
-                          className="min-w-[40px] min-h-[44px] flex items-center justify-center text-[#1F1614] hover:bg-[#EFE4D6] rounded-l-xl transition-colors"
+                          className="min-w-[44px] min-h-[44px] flex items-center justify-center text-[#1F1614] hover:bg-[#EFE4D6] rounded-l-xl transition-colors"
                         >
-                          <Minus className="w-3.5 h-3.5" />
+                          <Minus className="w-4 h-4" />
                         </button>
                         <input
                           type="number"
@@ -817,16 +861,16 @@ export function CategoriesView({
                           type="button"
                           onClick={() => setProductQty(product.id, qty + 1)}
                           aria-label={`Increase ${loc.title}`}
-                          className="min-w-[40px] min-h-[44px] flex items-center justify-center text-[#1F1614] hover:bg-[#EFE4D6] rounded-r-xl transition-colors"
+                          className="min-w-[44px] min-h-[44px] flex items-center justify-center text-[#1F1614] hover:bg-[#EFE4D6] rounded-r-xl transition-colors"
                         >
-                          <Plus className="w-3.5 h-3.5" />
+                          <Plus className="w-4 h-4" />
                         </button>
                       </div>
 
                       <button
                         type="button"
                         onClick={() => onAddToCart(product, qty)}
-                        className="flex-1 min-w-[140px] min-h-[44px] px-4 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                        className="flex-1 min-w-[140px] min-h-[46px] px-4 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
                       >
                         <ShoppingCart className="w-4 h-4" />
                         <span>{t.addToCart}</span>
@@ -889,17 +933,18 @@ export function ProductDetailView({
   return (
     <div className="space-y-10 pb-10">
       {/* Top Bar */}
-      <div className="flex items-center justify-between bg-[#6B1A1E] text-white rounded-2xl px-4 py-3 shadow-xs">
+      <div className="flex items-center justify-between gap-2 bg-[#6B1A1E] text-white rounded-2xl px-3 sm:px-4 py-3 shadow-xs">
         <button
           type="button"
           onClick={onBack}
           aria-label={t.goBack}
-          className="min-w-[44px] min-h-[44px] rounded-xl hover:bg-white/10 flex items-center justify-center transition-colors"
+          className="min-h-[44px] px-3 rounded-xl hover:bg-white/10 inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold transition-colors shrink-0"
         >
-          <ArrowLeft className="w-5 h-5" />
+          <ArrowLeft className="w-4 h-4" />
+          <span>{t.backBtn}</span>
         </button>
         <span className="text-sm font-medium truncate px-2">{categoryLabel(product.category)}</span>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={() => onToggleWishlist(product.id)}
@@ -913,10 +958,11 @@ export function ProductDetailView({
           <button
             type="button"
             onClick={handleShare}
-            aria-label="Share"
-            className="min-w-[44px] min-h-[44px] rounded-xl hover:bg-white/10 flex items-center justify-center transition-colors"
+            aria-label={t.shareBtn}
+            className="min-h-[44px] px-3 rounded-xl hover:bg-white/10 inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold transition-colors"
           >
-            <Share2 className="w-5 h-5" />
+            <Share2 className="w-4 h-4" />
+            <span className="hidden sm:inline">{t.shareBtn}</span>
           </button>
         </div>
       </div>
@@ -994,7 +1040,7 @@ export function ProductDetailView({
                 type="button"
                 onClick={() => setQuantity((q) => Math.max(1, q - 1))}
                 aria-label="Decrease quantity"
-                className="min-w-[40px] min-h-[40px] rounded-lg hover:bg-[#EFE4D6] flex items-center justify-center text-[#1F1614] transition-colors"
+                className="min-w-[44px] min-h-[44px] rounded-lg hover:bg-[#EFE4D6] flex items-center justify-center text-[#1F1614] transition-colors"
               >
                 <Minus className="w-4 h-4" />
               </button>
@@ -1005,7 +1051,7 @@ export function ProductDetailView({
                 type="button"
                 onClick={() => setQuantity((q) => Math.min(20, q + 1))}
                 aria-label="Increase quantity"
-                className="min-w-[40px] min-h-[40px] rounded-lg hover:bg-[#EFE4D6] flex items-center justify-center text-[#1F1614] transition-colors"
+                className="min-w-[44px] min-h-[44px] rounded-lg hover:bg-[#EFE4D6] flex items-center justify-center text-[#1F1614] transition-colors"
               >
                 <Plus className="w-4 h-4" />
               </button>
@@ -1019,7 +1065,7 @@ export function ProductDetailView({
                 setJustAdded(true);
                 window.setTimeout(() => setJustAdded(false), 1600);
               }}
-              className={`flex-1 min-w-[140px] min-h-[48px] px-6 rounded-xl text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors shadow-xs ${
+              className={`flex-1 min-w-[160px] min-h-[52px] px-7 rounded-xl text-white font-semibold text-base flex items-center justify-center gap-2 transition-colors shadow-xs ${
                 justAdded
                   ? 'bg-[#2D6A4F] hover:bg-[#23533D]'
                   : 'bg-[#6B1A1E] hover:bg-[#541216]'

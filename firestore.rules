@@ -58,6 +58,14 @@ service cloud.firestore {
       return packageId in ['pkg1', 'pkg2', 'pkg3'];
     }
 
+    function isAllowedWithdrawalStatus(status) {
+      return status in ['pending', 'approved', 'rejected'];
+    }
+
+    function isAllowedImageMime(mime) {
+      return mime in ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif'];
+    }
+
     // Entity Validation Blueprints
     function isValidUserCloudProfile(data, userId) {
       return data.keys().hasAll([
@@ -372,10 +380,225 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidCompanyBranding(data) {
+      return data.keys().hasAll(['companyName', 'logoUrl', 'updatedAt']) &&
+        data.keys().hasOnly(['companyName', 'logoUrl', 'logoDataUrl', 'updatedAt']) &&
+        data.companyName is string && data.companyName.size() >= 2 && data.companyName.size() <= 80 &&
+        data.logoUrl is string && data.logoUrl.size() <= 500 &&
+        (!('logoDataUrl' in data) || (data.logoDataUrl is string && data.logoDataUrl.size() <= 350000)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWithdrawalSettings(data) {
+      return data.keys().hasAll(['codeHash', 'updatedAt']) &&
+        data.keys().hasOnly(['codeHash', 'updatedAt']) &&
+        data.codeHash is string && data.codeHash.size() <= 300 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPhoneUserCredential(data, userId) {
+      return data.keys().hasAll([
+          'userId',
+          'name',
+          'phone',
+          'passwordHash',
+          'defaultPaymentMethod',
+          'vipLevel',
+          'creditScore',
+          'balance',
+          'accountStatus',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId',
+          'name',
+          'email',
+          'phone',
+          'passwordHash',
+          'defaultPaymentMethod',
+          'vipLevel',
+          'creditScore',
+          'balance',
+          'accountStatus',
+          'firebaseUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.userId is string && isValidId(data.userId) && data.userId == userId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+        data.phone is string && data.phone.size() >= 1 && data.phone.size() <= 160 &&
+        data.passwordHash is string && data.passwordHash.size() >= 1 && data.passwordHash.size() <= 300 &&
+        data.defaultPaymentMethod is string && isAllowedPaymentMethod(data.defaultPaymentMethod) &&
+        data.vipLevel is string && isAllowedVipLevel(data.vipLevel) &&
+        data.creditScore is int && data.creditScore >= 0 && data.creditScore <= 1000 &&
+        data.balance is number && data.balance >= -10000000 && data.balance <= 10000000 &&
+        data.accountStatus is string && isAllowedAccountStatus(data.accountStatus) &&
+        (!('firebaseUid' in data) || (data.firebaseUid is string && data.firebaseUid.size() <= 128)) &&
+        data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 40 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWithdrawalRequestCloud(data, requestId) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'bankName',
+          'accountHolderName',
+          'accountNumber',
+          'ifscCode',
+          'status',
+          'adminNote',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'userId',
+          'userName',
+          'userEmail',
+          'userPhone',
+          'bankName',
+          'accountHolderName',
+          'accountNumber',
+          'ifscCode',
+          'status',
+          'adminNote',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.id is string && isValidId(data.id) && data.id == requestId &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        (!('userName' in data) || (data.userName is string && data.userName.size() <= 80)) &&
+        (!('userEmail' in data) || (data.userEmail is string && data.userEmail.size() <= 120)) &&
+        (!('userPhone' in data) || (data.userPhone is string && data.userPhone.size() <= 160)) &&
+        data.bankName is string && data.bankName.size() >= 1 && data.bankName.size() <= 120 &&
+        data.accountHolderName is string && data.accountHolderName.size() >= 1 && data.accountHolderName.size() <= 120 &&
+        data.accountNumber is string && data.accountNumber.size() >= 1 && data.accountNumber.size() <= 64 &&
+        data.ifscCode is string && data.ifscCode.size() >= 1 && data.ifscCode.size() <= 32 &&
+        data.status is string && isAllowedWithdrawalStatus(data.status) &&
+        data.adminNote is string && data.adminNote.size() <= 240 &&
+        data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 40 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUploadedMediaAsset(data, mediaId) {
+      return data.keys().hasAll(['mediaId', 'filename', 'contentType', 'dataUrl', 'updatedAt']) &&
+        data.keys().hasOnly(['mediaId', 'filename', 'contentType', 'dataUrl', 'updatedAt']) &&
+        data.mediaId is string && isValidId(data.mediaId) && data.mediaId == mediaId &&
+        data.filename is string && data.filename.size() >= 1 && data.filename.size() <= 128 &&
+        data.contentType is string && isAllowedImageMime(data.contentType) &&
+        data.dataUrl is string && data.dataUrl.size() >= 1 && data.dataUrl.size() <= 750000 &&
+        data.updatedAt is timestamp;
+    }
+
     // Admin Membership Collection (managed outside client SDK writes)
     match /admins/{userId} {
       allow get: if isValidId(userId) && isAdmin();
       allow list, create, update, delete: if false;
+    }
+
+    // Public Storefront Company Branding (public single-doc get; admin-only writes)
+    match /settings/branding {
+      allow get: if true;
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        isValidCompanyBranding(incoming()) &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isValidCompanyBranding(incoming()) &&
+        isVerifiedUser() &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'companyName', 'logoUrl', 'logoDataUrl', 'updatedAt'
+        ]) &&
+        isAdmin();
+      allow delete: if isVerifiedUser() && isAdmin();
+    }
+
+    // Admin-only Withdrawal Authorization Code Hash
+    match /settings/withdrawal {
+      allow get: if isAdmin();
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        isValidWithdrawalSettings(incoming()) &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isValidWithdrawalSettings(incoming()) &&
+        isVerifiedUser() &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['codeHash', 'updatedAt']) &&
+        isAdmin();
+      allow delete: if isVerifiedUser() && isAdmin();
+    }
+
+    // Admin-only Phone/Password Account Backup (contains scrypt password hashes; never readable by clients)
+    match /phoneUsers/{userId} {
+      allow get: if isValidId(userId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidPhoneUserCredential(incoming(), userId) &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isValidPhoneUserCredential(incoming(), userId) &&
+        isVerifiedUser() &&
+        isValidId(userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'email', 'phone', 'passwordHash', 'defaultPaymentMethod',
+          'vipLevel', 'creditScore', 'balance', 'accountStatus', 'firebaseUid', 'updatedAt'
+        ]) &&
+        isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(userId) && isAdmin();
+    }
+
+    // Admin-only Withdrawal Request Backup
+    match /withdrawalRequests/{requestId} {
+      allow get: if isValidId(requestId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(requestId) &&
+        isValidWithdrawalRequestCloud(incoming(), requestId) &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isValidWithdrawalRequestCloud(incoming(), requestId) &&
+        isVerifiedUser() &&
+        isValidId(requestId) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'userName', 'userEmail', 'userPhone', 'bankName', 'accountHolderName',
+          'accountNumber', 'ifscCode', 'status', 'adminNote', 'updatedAt'
+        ]) &&
+        isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(requestId) && isAdmin();
+    }
+
+    // Admin-only Uploaded Logo & Product Image Asset Backup
+    match /uploadedMedia/{mediaId} {
+      allow get: if isValidId(mediaId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(mediaId) &&
+        isValidUploadedMediaAsset(incoming(), mediaId) &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isValidUploadedMediaAsset(incoming(), mediaId) &&
+        isVerifiedUser() &&
+        isValidId(mediaId) &&
+        incoming().mediaId == existing().mediaId &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'filename', 'contentType', 'dataUrl', 'updatedAt'
+        ]) &&
+        isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(mediaId) && isAdmin();
     }
 
     // Catalog Products Collection (Admin-only reads & updates)

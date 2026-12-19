@@ -1,8 +1,39 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Sparkles } from 'lucide-react';
+import { useBranding } from '../lib/branding';
 import type { SvgArtKey } from '../shared/catalog';
 
-export function KalaKartLotusLogo({ className = 'w-8 h-8' }: { className?: string }) {
+export function KalaKartLotusLogo({
+  className = 'w-8 h-8',
+  overrideLogoUrl,
+  overrideName,
+}: {
+  className?: string;
+  overrideLogoUrl?: string | null;
+  overrideName?: string;
+}) {
+  const { branding } = useBranding();
+  const activeLogoUrl =
+    overrideLogoUrl !== undefined ? overrideLogoUrl || '' : branding.logoUrl;
+  const activeName = overrideName ?? branding.companyName;
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [activeLogoUrl]);
+
+  if (activeLogoUrl && !imgFailed) {
+    return (
+      <img
+        src={activeLogoUrl}
+        alt={activeName}
+        referrerPolicy="no-referrer"
+        onError={() => setImgFailed(true)}
+        className={`${className} object-contain rounded-lg`}
+      />
+    );
+  }
+
   return (
     <svg
       viewBox="0 0 64 40"

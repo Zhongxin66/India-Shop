@@ -156,9 +156,9 @@ const COMMISSION_HI: Record<
   CommissionPackage['id'],
   { title: string; formulaLabel: string }
 > = {
-  pkg1: { title: 'पैकेज 1', formulaLabel: '30% कमीशन' },
-  pkg2: { title: 'पैकेज 2', formulaLabel: '2× 30% = 60% कमीशन' },
-  pkg3: { title: 'पैकेज 3', formulaLabel: '2.5× = 70% कमीशन' },
+  pkg1: { title: 'पैकेज 1', formulaLabel: '40% कमीशन' },
+  pkg2: { title: 'पैकेज 2', formulaLabel: '50% कमीशन' },
+  pkg3: { title: 'पैकेज 3', formulaLabel: '70% कमीशन' },
 };
 
 const ORDER_STATUS_HI: Record<string, string> = {
@@ -229,6 +229,13 @@ export interface StorefrontCopy {
   addToCart: string;
   // ProductDetailView
   goBack: string;
+  backBtn: string;
+  shareBtn: string;
+  removeBtn: string;
+  deleteBtn: string;
+  saveToWishlistBtn: string;
+  confirmAndCompleteBtn: string;
+  viewProductBtn: string;
   productLinkCopied: string;
   reviewsWord: string;
   materials: string;
@@ -397,6 +404,30 @@ export interface StorefrontCopy {
   boundAddressDeliveryMsg: string;
   aboutTagline: string;
   aboutDescription: string;
+  // Withdrawal
+  withdrawalMenuTitle: string;
+  withdrawalTitle: string;
+  withdrawalSubtitle: string;
+  bankNameLabel: string;
+  bankNamePlaceholder: string;
+  accountHolderNameLabel: string;
+  accountHolderNamePlaceholder: string;
+  accountNumberLabel: string;
+  accountNumberPlaceholder: string;
+  ifscLabel: string;
+  ifscPlaceholder: string;
+  withdrawalCodeLabel: string;
+  withdrawalCodePlaceholder: string;
+  withdrawalCodeRequiredHint: string;
+  withdrawalBtn: string;
+  submittingWithdrawal: string;
+  withdrawalSuccessMessage: string;
+  withdrawalHistoryTitle: string;
+  noWithdrawalsYet: string;
+  withdrawalStatusPending: string;
+  withdrawalStatusApproved: string;
+  withdrawalStatusRejected: string;
+  availableBalanceLabel: string;
   // AuthPanel
   signInTitle: string;
   registerTitle: string;
@@ -447,7 +478,7 @@ const EN_COPY: StorefrontCopy = {
   signIn: 'Sign In',
   notificationsTitle: 'Notifications',
   notificationsSignInPrompt:
-    'Sign in to receive live order confirmations and artisan dispatch alerts.',
+    'Sign in to view notifications for completed orders, deposits, and withdrawal payments.',
   notificationsEmpty: 'No notifications yet.',
   footerTagline: 'Handmade in India · Tradition in Your Hands',
   aboutUs: 'About Us',
@@ -465,7 +496,7 @@ const EN_COPY: StorefrontCopy = {
   searchPlaceholder: 'Search handmade products by name, code (KK-101), or region...',
   clearSearch: 'Clear search',
   shopByCategory: 'Shop by Category',
-  seeAll: 'See All',
+  seeAll: 'View All',
   featuredProducts: 'Featured Products',
   searchResults: 'Search Results',
   collectionSuffix: 'Collection',
@@ -497,6 +528,13 @@ const EN_COPY: StorefrontCopy = {
   craftedBy: 'Crafted by',
   addToCart: 'Add to Cart',
   goBack: 'Go back',
+  backBtn: 'Back',
+  shareBtn: 'Share',
+  removeBtn: 'Remove',
+  deleteBtn: 'Delete',
+  saveToWishlistBtn: 'Save to Wishlist',
+  confirmAndCompleteBtn: 'Done & Claim Commission',
+  viewProductBtn: 'View Product',
   productLinkCopied: 'Product link copied to clipboard.',
   reviewsWord: 'reviews',
   materials: 'Materials',
@@ -617,7 +655,7 @@ const EN_COPY: StorefrontCopy = {
   emailGoogleAccount: 'Email Address (Google Account)',
   phoneNumber: 'Phone Number',
   optionalTag: ' (Optional)',
-  saveChanges: 'Save Changes',
+  saveChanges: 'Save Profile Changes',
   profileUpdatedMsg: 'Profile updated.',
   invalidPhoneMsg:
     'Please enter a valid 10-digit Indian mobile number (starting with 6, 7, 8, or 9).',
@@ -626,7 +664,7 @@ const EN_COPY: StorefrontCopy = {
     'Once you place an order, you can track its artisan packaging and courier delivery here.',
   expectedLabel: 'Expected',
   defaultBadge: '(Default)',
-  setDefault: 'Set Default',
+  setDefault: 'Set as Default',
   addDeliveryAddress: 'Add Delivery Address',
   recipientNamePlaceholder: 'Recipient name',
   labelHomeOfficePlaceholder: 'Label (Home / Office)',
@@ -635,7 +673,7 @@ const EN_COPY: StorefrontCopy = {
   postalShortPlaceholder: 'Postal code',
   phoneShortPlaceholder: 'Phone',
   adding: 'Adding...',
-  addAddressBtn: 'Add Address',
+  addAddressBtn: 'Save New Address',
   trackingDeliverySubtitle:
     'Enter your Delivery ID to view your shipment route map photo and delivery details.',
   deliveryIdLabel: 'Delivery ID',
@@ -670,6 +708,30 @@ const EN_COPY: StorefrontCopy = {
   aboutTagline: 'Tradition in Your Hands',
   aboutDescription:
     'Connecting collectors worldwide with regional artisan guilds preserving Kutch embroidery, Jaipur brassware, Molela terracotta, and Mithila folk painting.',
+  withdrawalMenuTitle: 'Withdrawal',
+  withdrawalTitle: 'Withdrawal',
+  withdrawalSubtitle: 'Enter your bank account details and withdrawal code to submit a payout request.',
+  bankNameLabel: 'Bank name',
+  bankNamePlaceholder: 'Enter bank name (e.g., State Bank of India)',
+  accountHolderNameLabel: 'Name',
+  accountHolderNamePlaceholder: 'Enter account holder full name',
+  accountNumberLabel: 'Account number',
+  accountNumberPlaceholder: 'Enter bank account number',
+  ifscLabel: 'IFSC',
+  ifscPlaceholder: 'e.g., SBIN0001234',
+  withdrawalCodeLabel: 'Withdrawal code',
+  withdrawalCodePlaceholder: 'Enter withdrawal code',
+  withdrawalCodeRequiredHint: 'A valid withdrawal code is required to submit a withdrawal request.',
+  withdrawalBtn: 'Submit Withdrawal Request',
+  submittingWithdrawal: 'Submitting...',
+  withdrawalSuccessMessage:
+    'your request for payment withdrawal successfully, Please wait for financial department approved and process to your account',
+  withdrawalHistoryTitle: 'Recent Withdrawal Requests',
+  noWithdrawalsYet: 'No withdrawal requests submitted yet.',
+  withdrawalStatusPending: 'Pending Review',
+  withdrawalStatusApproved: 'Approved',
+  withdrawalStatusRejected: 'Rejected',
+  availableBalanceLabel: 'Available Balance',
   signInTitle: 'Sign in to KalaKart',
   registerTitle: 'Create your KalaKart account',
   signInSubtitle:
@@ -722,7 +784,7 @@ const HI_COPY: StorefrontCopy = {
   signIn: 'साइन इन',
   notificationsTitle: 'सूचनाएँ',
   notificationsSignInPrompt:
-    'लाइव ऑर्डर पुष्टि और कारीगर प्रेषण अलर्ट पाने के लिए साइन इन करें।',
+    'पूर्ण ऑर्डर, जमा और निकासी भुगतान की सूचनाएँ देखने के लिए साइन इन करें।',
   notificationsEmpty: 'अभी तक कोई सूचना नहीं है।',
   footerTagline: 'भारत में हस्तनिर्मित · परंपरा आपके हाथों में',
   aboutUs: 'हमारे बारे में',
@@ -772,6 +834,13 @@ const HI_COPY: StorefrontCopy = {
   craftedBy: 'निर्माता:',
   addToCart: 'कार्ट में जोड़ें',
   goBack: 'वापस जाएँ',
+  backBtn: 'वापस',
+  shareBtn: 'शेयर',
+  removeBtn: 'हटाएँ',
+  deleteBtn: 'हटाएँ',
+  saveToWishlistBtn: 'पसंदीदा में सहेजें',
+  confirmAndCompleteBtn: 'पूरा करें और कमीशन पाएं',
+  viewProductBtn: 'उत्पाद देखें',
   productLinkCopied: 'उत्पाद का लिंक क्लिपबोर्ड पर कॉपी हो गया।',
   reviewsWord: 'समीक्षाएँ',
   materials: 'सामग्री',
@@ -890,7 +959,7 @@ const HI_COPY: StorefrontCopy = {
   emailGoogleAccount: 'ईमेल पता (Google खाता)',
   phoneNumber: 'फ़ोन नंबर',
   optionalTag: ' (वैकल्पिक)',
-  saveChanges: 'बदलाव सहेजें',
+  saveChanges: 'प्रोफ़ाइल बदलाव सहेजें',
   profileUpdatedMsg: 'प्रोफ़ाइल अपडेट हो गई।',
   invalidPhoneMsg:
     'कृपया एक मान्य 10-अंकीय भारतीय मोबाइल नंबर दर्ज करें (6, 7, 8, या 9 से शुरू)।',
@@ -899,7 +968,7 @@ const HI_COPY: StorefrontCopy = {
     'एक बार ऑर्डर करने के बाद, आप यहाँ इसकी पैकेजिंग और कूरियर डिलीवरी ट्रैक कर सकते हैं।',
   expectedLabel: 'अनुमानित',
   defaultBadge: '(डिफ़ॉल्ट)',
-  setDefault: 'डिफ़ॉल्ट चुनें',
+  setDefault: 'डिफ़ॉल्ट सेट करें',
   addDeliveryAddress: 'डिलीवरी पता जोड़ें',
   recipientNamePlaceholder: 'प्राप्तकर्ता का नाम',
   labelHomeOfficePlaceholder: 'लेबल (घर / कार्यालय)',
@@ -908,7 +977,7 @@ const HI_COPY: StorefrontCopy = {
   postalShortPlaceholder: 'पिन कोड',
   phoneShortPlaceholder: 'फ़ोन',
   adding: 'जोड़ रहे हैं...',
-  addAddressBtn: 'पता जोड़ें',
+  addAddressBtn: 'नया पता सहेजें',
   trackingDeliverySubtitle:
     'अपनी शिपमेंट रूट मैप फ़ोटो और डिलीवरी विवरण देखने के लिए अपनी डिलीवरी आईडी दर्ज करें।',
   deliveryIdLabel: 'डिलीवरी आईडी',
@@ -943,6 +1012,30 @@ const HI_COPY: StorefrontCopy = {
   aboutTagline: 'परंपरा आपके हाथों में',
   aboutDescription:
     'कच्छ की कढ़ाई, जयपुर के पीतल शिल्प, मोलेला टेराकोटा और मिथिला लोक चित्रकला को संजोने वाले क्षेत्रीय कारीगर संघों से संग्राहकों को जोड़ना।',
+  withdrawalMenuTitle: 'निकासी (Withdrawal)',
+  withdrawalTitle: 'निकासी (Withdrawal)',
+  withdrawalSubtitle: 'भुगतान निकासी अनुरोध भेजने के लिए अपने बैंक खाते का विवरण और निकासी कोड दर्ज करें।',
+  bankNameLabel: 'बैंक का नाम (Bank name)',
+  bankNamePlaceholder: 'बैंक का नाम दर्ज करें (जैसे State Bank of India)',
+  accountHolderNameLabel: 'नाम (Name)',
+  accountHolderNamePlaceholder: 'खाताधारक का पूरा नाम दर्ज करें',
+  accountNumberLabel: 'खाता संख्या (Account number)',
+  accountNumberPlaceholder: 'बैंक खाता संख्या दर्ज करें',
+  ifscLabel: 'IFSC कोड',
+  ifscPlaceholder: 'जैसे SBIN0001234',
+  withdrawalCodeLabel: 'निकासी कोड (Withdrawal code)',
+  withdrawalCodePlaceholder: 'निकासी कोड दर्ज करें',
+  withdrawalCodeRequiredHint: 'निकासी अनुरोध भेजने के लिए मान्य निकासी कोड आवश्यक है।',
+  withdrawalBtn: 'निकासी अनुरोध जमा करें',
+  submittingWithdrawal: 'सबमिट हो रहा है...',
+  withdrawalSuccessMessage:
+    'your request for payment withdrawal successfully, Please wait for financial department approved and process to your account',
+  withdrawalHistoryTitle: 'हालिया निकासी अनुरोध',
+  noWithdrawalsYet: 'अभी तक कोई निकासी अनुरोध नहीं भेजा गया है।',
+  withdrawalStatusPending: 'समीक्षाधीन',
+  withdrawalStatusApproved: 'स्वीकृत',
+  withdrawalStatusRejected: 'अस्वीकृत',
+  availableBalanceLabel: 'उपलब्ध बैलेंस',
   signInTitle: 'KalaKart में साइन इन करें',
   registerTitle: 'अपना KalaKart खाता बनाएँ',
   signInSubtitle:

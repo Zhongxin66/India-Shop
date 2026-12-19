@@ -4,6 +4,7 @@ import App from './App.tsx';
 import { AdminPortalApp } from './components/AdminPortalApp.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { FirebaseProvider } from './components/FirebaseProvider.tsx';
+import { BrandingProvider } from './lib/branding.tsx';
 import { LanguageProvider } from './lib/i18n.tsx';
 import './index.css';
 
@@ -46,9 +47,11 @@ function RootRouter() {
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
     <LanguageProvider>
-      <FirebaseProvider>
-        <RootRouter />
-      </FirebaseProvider>
+      <BrandingProvider>
+        <FirebaseProvider>
+          <RootRouter />
+        </FirebaseProvider>
+      </BrandingProvider>
     </LanguageProvider>
   </ErrorBoundary>
 );

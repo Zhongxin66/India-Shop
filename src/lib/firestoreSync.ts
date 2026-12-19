@@ -1189,3 +1189,467 @@ export async function adminSaveCommissionHistoryInFirestore(
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
+
+export interface CloudBrandingRecord {
+  companyName: string;
+  logoUrl: string;
+  logoDataUrl?: string;
+}
+
+export interface CloudPhoneUserRecord {
+  userId: string;
+  name: string;
+  email: string;
+  phone: string;
+  passwordHash: string;
+  defaultPaymentMethod: string;
+  vipLevel: string;
+  creditScore: number;
+  balance: number;
+  accountStatus: 'active' | 'frozen';
+  firebaseUid?: string;
+  createdAt: string;
+}
+
+export interface CloudWithdrawalRequestRecord {
+  id: string;
+  userId: string;
+  userName?: string;
+  userEmail?: string;
+  userPhone?: string;
+  bankName: string;
+  accountHolderName: string;
+  accountNumber: string;
+  ifscCode: string;
+  status: 'pending' | 'approved' | 'rejected';
+  adminNote: string;
+  createdAt: string;
+}
+
+export interface CloudUploadedMediaRecord {
+  mediaId: string;
+  filename: string;
+  contentType: 'image/png' | 'image/jpeg' | 'image/jpg' | 'image/webp' | 'image/gif';
+  dataUrl: string;
+}
+
+/**
+ * Compresses an image data URL on the client via canvas so uploaded logos and
+ * product photos fit safely inside Firestore's 1 MB document limit.
+ */
+export async function compressDataUrlForCloud(
+  dataUrl: string,
+  maxDimension: number,
+  maxChars: number
+): Promise<string> {
+  if (typeof window === 'undefined' || !dataUrl.startsWith('data:image/')) {
+    return dataUrl.slice(0, maxChars);
+  }
+  if (dataUrl.length <= maxChars) {
+    return dataUrl;
+  }
+
+  return new Promise<string>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        let width = img.naturalWidth || img.width;
+        let height = img.naturalHeight || img.height;
+        const largest = Math.max(width, height);
+        if (largest > maxDimension && largest > 0) {
+          const scale = maxDimension / largest;
+          width = Math.max(1, Math.round(width * scale));
+          height = Math.max(1, Math.round(height * scale));
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(dataUrl.length <= maxChars ? dataUrl : '');
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+
+        const qualities = [0.85, 0.72, 0.6, 0.45, 0.35];
+        for (const q of qualities) {
+          const webp = canvas.toDataURL('image/webp', q);
+          if (webp.length <= maxChars && webp.startsWith('data:image/webp')) {
+            resolve(webp);
+            return;
+          }
+          const jpeg = canvas.toDataURL('image/jpeg', q);
+          if (jpeg.length <= maxChars) {
+            resolve(jpeg);
+            return;
+          }
+        }
+
+        // Second pass downscale if still over budget
+        const smallCanvas = document.createElement('canvas');
+        smallCanvas.width = Math.max(1, Math.round(width * 0.6));
+        smallCanvas.height = Math.max(1, Math.round(height * 0.6));
+        const sctx = smallCanvas.getContext('2d');
+        if (!sctx) {
+          resolve('');
+          return;
+        }
+        sctx.drawImage(canvas, 0, 0, smallCanvas.width, smallCanvas.height);
+        const fallback = smallCanvas.toDataURL('image/jpeg', 0.6);
+        resolve(fallback.length <= maxChars ? fallback : '');
+      } catch {
+        resolve('');
+      }
+    };
+    img.onerror = () => resolve('');
+    img.src = dataUrl;
+  });
+}
+
+function resolveImageMimeFromDataUrl(
+  dataUrl: string,
+  fallback: CloudUploadedMediaRecord['contentType']
+): CloudUploadedMediaRecord['contentType'] {
+  const m = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,/i.exec(dataUrl);
+  if (m) {
+    return m[1].toLowerCase() as CloudUploadedMediaRecord['contentType'];
+  }
+  return fallback;
+}
+
+export async function fetchPublicBrandingFromFirestore(): Promise<CloudBrandingRecord | null> {
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'branding'));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    const companyName = typeof data.companyName === 'string' ? data.companyName.trim() : '';
+    if (companyName.length < 2) return null;
+    const logoUrl = typeof data.logoUrl === 'string' ? data.logoUrl.trim() : '';
+    const logoDataUrl =
+      typeof data.logoDataUrl === 'string' && data.logoDataUrl.startsWith('data:image/')
+        ? data.logoDataUrl
+        : undefined;
+    return { companyName, logoUrl, logoDataUrl };
+  } catch {
+    return null;
+  }
+}
+
+export async function adminSaveBrandingToFirestore(
+  branding: CloudBrandingRecord
+): Promise<void> {
+  const path = 'settings/branding';
+  const ref = doc(db, 'settings', 'branding');
+  const brandProps = firebaseBlueprint.entities.CompanyBranding.properties;
+
+  const companyName = boundText(branding.companyName, brandProps.companyName.maxLength, 'KalaKart');
+  const logoUrl = boundText(branding.logoUrl, brandProps.logoUrl.maxLength, '');
+  let logoDataUrl: string | undefined;
+  if (branding.logoDataUrl && branding.logoDataUrl.startsWith('data:image/')) {
+    const compressed = await compressDataUrlForCloud(
+      branding.logoDataUrl,
+      512,
+      brandProps.logoDataUrl.maxLength
+    );
+    if (compressed) {
+      logoDataUrl = compressed;
+    }
+  }
+
+  try {
+    const snap = await getDoc(ref);
+    const payload = {
+      companyName,
+      logoUrl,
+      ...(logoDataUrl ? { logoDataUrl } : {}),
+      updatedAt: serverTimestamp(),
+    };
+    if (!snap.exists()) {
+      await setDoc(ref, payload);
+    } else {
+      await updateDoc(ref, payload);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function adminGetWithdrawalCodeHashFromFirestore(): Promise<string> {
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'withdrawal'));
+    if (!snap.exists()) return '';
+    const data = snap.data();
+    return typeof data.codeHash === 'string' ? data.codeHash : '';
+  } catch {
+    return '';
+  }
+}
+
+export async function adminSaveWithdrawalCodeHashToFirestore(codeHash: string): Promise<void> {
+  const path = 'settings/withdrawal';
+  const ref = doc(db, 'settings', 'withdrawal');
+  const safeHash = boundText(codeHash, 300, '');
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, { codeHash: safeHash, updatedAt: serverTimestamp() });
+    } else {
+      await updateDoc(ref, { codeHash: safeHash, updatedAt: serverTimestamp() });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function adminSavePhoneUserToFirestore(
+  user: CloudPhoneUserRecord
+): Promise<void> {
+  const safeUserId = sanitizeDocId(user.userId);
+  const path = `phoneUsers/${safeUserId}`;
+  const ref = doc(db, 'phoneUsers', safeUserId);
+  const props = firebaseBlueprint.entities.PhoneUserCredential.properties;
+
+  const email = boundText(user.email, props.email.maxLength, '');
+  const firebaseUid = boundText(user.firebaseUid, props.firebaseUid.maxLength, '');
+  const payload = {
+    userId: safeUserId,
+    name: boundText(user.name, props.name.maxLength, 'KalaKart Member'),
+    ...(email ? { email } : {}),
+    phone: boundText(user.phone, props.phone.maxLength, safeUserId),
+    passwordHash: boundText(user.passwordHash, props.passwordHash.maxLength, ''),
+    defaultPaymentMethod: resolvePaymentMethod(user.defaultPaymentMethod),
+    vipLevel: resolveVipLevel(user.vipLevel),
+    creditScore: Math.max(0, Math.min(1000, Math.round(Number(user.creditScore) || 0))),
+    balance: Math.max(
+      -10000000,
+      Math.min(10000000, Math.round((Number(user.balance) || 0) * 100) / 100)
+    ),
+    accountStatus: user.accountStatus === 'frozen' ? 'frozen' : 'active',
+    ...(firebaseUid ? { firebaseUid } : {}),
+    createdAt: boundText(user.createdAt, props.createdAt.maxLength, new Date().toISOString()),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (!payload.passwordHash) return;
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, payload);
+    } else {
+      await updateDoc(ref, {
+        name: payload.name,
+        ...(email ? { email } : {}),
+        phone: payload.phone,
+        passwordHash: payload.passwordHash,
+        defaultPaymentMethod: payload.defaultPaymentMethod,
+        vipLevel: payload.vipLevel,
+        creditScore: payload.creditScore,
+        balance: payload.balance,
+        accountStatus: payload.accountStatus,
+        ...(firebaseUid ? { firebaseUid } : {}),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function adminListPhoneUsersFromFirestore(): Promise<CloudPhoneUserRecord[]> {
+  const path = 'phoneUsers';
+  try {
+    const snap = await getDocs(query(collection(db, 'phoneUsers'), limit(200)));
+    return snap.docs.map((d) => {
+      const data = d.data();
+      const rawBalance =
+        typeof data.balance === 'number' && Number.isFinite(data.balance)
+          ? Math.round(data.balance * 100) / 100
+          : 0;
+      return {
+        userId: typeof data.userId === 'string' ? data.userId : d.id,
+        name: typeof data.name === 'string' ? data.name : 'KalaKart Member',
+        email: typeof data.email === 'string' ? data.email : '',
+        phone: typeof data.phone === 'string' ? data.phone : '',
+        passwordHash: typeof data.passwordHash === 'string' ? data.passwordHash : '',
+        defaultPaymentMethod: resolvePaymentMethod(
+          typeof data.defaultPaymentMethod === 'string'
+            ? data.defaultPaymentMethod
+            : undefined
+        ),
+        vipLevel: resolveVipLevel(
+          typeof data.vipLevel === 'string' ? data.vipLevel : undefined
+        ),
+        creditScore:
+          typeof data.creditScore === 'number' && Number.isFinite(data.creditScore)
+            ? Math.max(0, Math.min(1000, Math.round(data.creditScore)))
+            : 100,
+        balance: Math.max(-10000000, Math.min(10000000, rawBalance)),
+        accountStatus: data.accountStatus === 'frozen' ? 'frozen' : 'active',
+        firebaseUid: typeof data.firebaseUid === 'string' && data.firebaseUid ? data.firebaseUid : undefined,
+        createdAt:
+          typeof data.createdAt === 'string' && data.createdAt
+            ? data.createdAt
+            : new Date().toISOString(),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function adminSaveWithdrawalRequestToFirestore(
+  reqRecord: CloudWithdrawalRequestRecord
+): Promise<void> {
+  const safeId = sanitizeDocId(reqRecord.id);
+  const path = `withdrawalRequests/${safeId}`;
+  const ref = doc(db, 'withdrawalRequests', safeId);
+  const props = firebaseBlueprint.entities.WithdrawalRequestCloud.properties;
+
+  const userName = boundText(reqRecord.userName, props.userName.maxLength, '');
+  const userEmail = boundText(reqRecord.userEmail, props.userEmail.maxLength, '');
+  const userPhone = boundText(reqRecord.userPhone, props.userPhone.maxLength, '');
+  const status =
+    reqRecord.status === 'approved' || reqRecord.status === 'rejected'
+      ? reqRecord.status
+      : 'pending';
+
+  const payload = {
+    id: safeId,
+    userId: boundText(reqRecord.userId, props.userId.maxLength, safeId),
+    ...(userName ? { userName } : {}),
+    ...(userEmail ? { userEmail } : {}),
+    ...(userPhone ? { userPhone } : {}),
+    bankName: boundText(reqRecord.bankName, props.bankName.maxLength, 'Bank'),
+    accountHolderName: boundText(
+      reqRecord.accountHolderName,
+      props.accountHolderName.maxLength,
+      'Account Holder'
+    ),
+    accountNumber: boundText(reqRecord.accountNumber, props.accountNumber.maxLength, '0000'),
+    ifscCode: boundText(reqRecord.ifscCode, props.ifscCode.maxLength, 'IFSC'),
+    status,
+    adminNote: boundText(reqRecord.adminNote, props.adminNote.maxLength, ''),
+    createdAt: boundText(reqRecord.createdAt, props.createdAt.maxLength, new Date().toISOString()),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, payload);
+    } else {
+      await updateDoc(ref, {
+        ...(userName ? { userName } : {}),
+        ...(userEmail ? { userEmail } : {}),
+        ...(userPhone ? { userPhone } : {}),
+        bankName: payload.bankName,
+        accountHolderName: payload.accountHolderName,
+        accountNumber: payload.accountNumber,
+        ifscCode: payload.ifscCode,
+        status: payload.status,
+        adminNote: payload.adminNote,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function adminListWithdrawalRequestsFromFirestore(): Promise<
+  CloudWithdrawalRequestRecord[]
+> {
+  const path = 'withdrawalRequests';
+  try {
+    const snap = await getDocs(query(collection(db, 'withdrawalRequests'), limit(200)));
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: typeof data.id === 'string' ? data.id : d.id,
+        userId: typeof data.userId === 'string' ? data.userId : '',
+        userName: typeof data.userName === 'string' ? data.userName : '',
+        userEmail: typeof data.userEmail === 'string' ? data.userEmail : '',
+        userPhone: typeof data.userPhone === 'string' ? data.userPhone : '',
+        bankName: typeof data.bankName === 'string' ? data.bankName : '',
+        accountHolderName:
+          typeof data.accountHolderName === 'string' ? data.accountHolderName : '',
+        accountNumber: typeof data.accountNumber === 'string' ? data.accountNumber : '',
+        ifscCode: typeof data.ifscCode === 'string' ? data.ifscCode : '',
+        status:
+          data.status === 'approved' || data.status === 'rejected'
+            ? data.status
+            : 'pending',
+        adminNote: typeof data.adminNote === 'string' ? data.adminNote : '',
+        createdAt:
+          typeof data.createdAt === 'string' && data.createdAt
+            ? data.createdAt
+            : new Date().toISOString(),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function adminSaveUploadedMediaToFirestore(
+  asset: CloudUploadedMediaRecord
+): Promise<boolean> {
+  const safeMediaId = sanitizeDocId(asset.mediaId || asset.filename);
+  const path = `uploadedMedia/${safeMediaId}`;
+  const ref = doc(db, 'uploadedMedia', safeMediaId);
+  const maxChars = firebaseBlueprint.entities.UploadedMediaAsset.properties.dataUrl.maxLength;
+
+  const compressed = await compressDataUrlForCloud(asset.dataUrl, 960, maxChars);
+  if (!compressed) return false;
+
+  const contentType = resolveImageMimeFromDataUrl(compressed, asset.contentType);
+  const payload = {
+    mediaId: safeMediaId,
+    filename: boundText(asset.filename, 128, safeMediaId),
+    contentType,
+    dataUrl: compressed,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, payload);
+    } else {
+      await updateDoc(ref, {
+        filename: payload.filename,
+        contentType: payload.contentType,
+        dataUrl: payload.dataUrl,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function adminListUploadedMediaFromFirestore(): Promise<
+  CloudUploadedMediaRecord[]
+> {
+  const path = 'uploadedMedia';
+  try {
+    const snap = await getDocs(query(collection(db, 'uploadedMedia'), limit(100)));
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        mediaId: typeof data.mediaId === 'string' ? data.mediaId : d.id,
+        filename: typeof data.filename === 'string' ? data.filename : d.id,
+        contentType: (typeof data.contentType === 'string'
+          ? data.contentType
+          : 'image/png') as CloudUploadedMediaRecord['contentType'],
+        dataUrl: typeof data.dataUrl === 'string' ? data.dataUrl : '',
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+

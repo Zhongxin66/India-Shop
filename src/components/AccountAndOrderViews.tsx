@@ -3,11 +3,16 @@ import {
   ArrowLeft,
   Check,
   ChevronRight,
+  Clock,
   Crown,
   Download,
   Edit3,
+  Eye,
+  EyeOff,
   Heart,
   Info,
+  Landmark,
+  Lock,
   LogOut,
   Mail,
   MapPin,
@@ -28,13 +33,17 @@ import {
   normalizeIndianPhone,
 } from '../shared/phone';
 import { api } from '../lib/api';
+import { useBranding } from '../lib/branding';
 import { useLanguage } from '../lib/i18n';
+import type { Product } from '../shared/catalog';
 import type {
   Address,
+  ConfirmedOrderRecord,
   Order,
   ProfileSubView,
   TrackingPointPhoto,
   User,
+  WithdrawalRequestRecord,
 } from '../types';
 import {
   DeliveryTruckIllustration,
@@ -355,16 +364,17 @@ export function TrackOrderView({ order, onBack, onAdvanceOrder }: TrackOrderView
 
   return (
     <div className="space-y-6 pb-8 max-w-3xl mx-auto">
-      <div className="flex items-center justify-between bg-[#6B1A1E] text-white rounded-2xl px-4 py-3.5 shadow-xs">
+      <div className="flex items-center justify-between gap-2 bg-[#6B1A1E] text-white rounded-2xl px-3 sm:px-4 py-3.5 shadow-xs">
         <button
           type="button"
           onClick={onBack}
           aria-label={t.goBack}
-          className="min-w-[44px] min-h-[44px] rounded-xl hover:bg-white/10 flex items-center justify-center transition-colors"
+          className="min-h-[44px] px-3 rounded-xl hover:bg-white/10 inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold transition-colors shrink-0"
         >
-          <ArrowLeft className="w-5 h-5" />
+          <ArrowLeft className="w-4 h-4" />
+          <span>{t.backBtn}</span>
         </button>
-        <h1 className="text-lg font-semibold">{t.trackOrderTitle}</h1>
+        <h1 className="text-lg font-semibold truncate">{t.trackOrderTitle}</h1>
         <button
           type="button"
           onClick={handleRefreshStatus}
@@ -524,6 +534,8 @@ interface ProfileViewProps {
   subView: ProfileSubView;
   onChangeSubView: (view: ProfileSubView) => void;
   orders: Order[];
+  confirmedHistory: ConfirmedOrderRecord[];
+  products: Product[];
   addresses: Address[];
   wishlistCount: number;
   onAuthSuccess: (user: User, token: string) => Promise<void>;
@@ -537,6 +549,7 @@ interface ProfileViewProps {
   onSetDefaultAddress: (id: string) => Promise<void>;
   onDeleteAddress: (id: string) => Promise<void>;
   onOpenOrderTrack: (order: Order) => void;
+  onOpenProduct: (product: Product) => void;
   onOpenWishlist: () => void;
 }
 
@@ -545,6 +558,8 @@ export function ProfileView({
   subView,
   onChangeSubView,
   orders,
+  confirmedHistory,
+  products,
   addresses,
   wishlistCount,
   onAuthSuccess,
@@ -554,9 +569,11 @@ export function ProfileView({
   onSetDefaultAddress,
   onDeleteAddress,
   onOpenOrderTrack,
+  onOpenProduct,
   onOpenWishlist,
 }: ProfileViewProps) {
   const { t, orderStatusLabel, formatSavedTime } = useLanguage();
+  const { branding } = useBranding();
   const [editName, setEditName] = useState(user?.name ?? '');
   const [editPhoneDigits, setEditPhoneDigits] = useState(
     extractIndianMobileDigits(user?.phone ?? '')
@@ -586,6 +603,32 @@ export function ProfileView({
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
   const [skipAutoLoadDelivery, setSkipAutoLoadDelivery] = useState(false);
 
+  // Withdrawal form & history state
+  const [withdrawBankName, setWithdrawBankName] = useState('');
+  const [withdrawHolderName, setWithdrawHolderName] = useState(user?.name ?? '');
+  const [withdrawAccountNumber, setWithdrawAccountNumber] = useState('');
+  const [withdrawIfsc, setWithdrawIfsc] = useState('');
+  const [withdrawCode, setWithdrawCode] = useState('');
+  const [showWithdrawCode, setShowWithdrawCode] = useState(false);
+  const [submittingWithdrawal, setSubmittingWithdrawal] = useState(false);
+  const [withdrawalError, setWithdrawalError] = useState<string | null>(null);
+  const [withdrawalSuccess, setWithdrawalSuccess] = useState<string | null>(null);
+  const [withdrawalRequests, setWithdrawalRequests] = useState<WithdrawalRequestRecord[]>([]);
+  const [loadingWithdrawals, setLoadingWithdrawals] = useState(false);
+
+  async function loadMyWithdrawals() {
+    if (!user) return;
+    setLoadingWithdrawals(true);
+    try {
+      const res = await api.getMyWithdrawals();
+      setWithdrawalRequests(res.requests ?? []);
+    } catch {
+      // Keep UI ready for new request
+    } finally {
+      setLoadingWithdrawals(false);
+    }
+  }
+
   async function loadMyLatestDelivery() {
     if (!user) return;
     setDeliverySearchError(null);
@@ -613,6 +656,12 @@ export function ProfileView({
     void loadMyLatestDelivery();
   }, [user?.id, subView]);
 
+  useEffect(() => {
+    if (!user || subView !== 'withdrawal') return;
+    setWithdrawHolderName((prev) => prev || user.name);
+    void loadMyWithdrawals();
+  }, [user?.id, subView]);
+
   if (!user) {
     return (
       <div className="py-4 pb-10">
@@ -620,13 +669,6 @@ export function ProfileView({
       </div>
     );
   }
-
-  const initials = user.name
-    .split(' ')
-    .map((part) => part[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
 
   async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
@@ -706,11 +748,68 @@ export function ProfileView({
     await runDeliveryLookup(deliveryIdInput);
   }
 
+  async function handleSubmitWithdrawal(e: React.FormEvent) {
+    e.preventDefault();
+    setWithdrawalError(null);
+    setWithdrawalSuccess(null);
+
+    const bankName = withdrawBankName.trim();
+    const accountHolderName = withdrawHolderName.trim();
+    const accountNumber = withdrawAccountNumber.replace(/[\s-]/g, '');
+    const ifscCode = withdrawIfsc.trim().toUpperCase();
+    const withdrawalCode = withdrawCode.trim();
+
+    if (bankName.length < 2) {
+      setWithdrawalError('Please enter a valid bank name.');
+      return;
+    }
+    if (accountHolderName.length < 2) {
+      setWithdrawalError('Please enter the account holder name.');
+      return;
+    }
+    if (!/^\d{6,24}$/.test(accountNumber)) {
+      setWithdrawalError('Please enter a valid account number (6 to 24 digits).');
+      return;
+    }
+    if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifscCode)) {
+      setWithdrawalError('Please enter a valid 11-character IFSC code (e.g., SBIN0001234).');
+      return;
+    }
+    if (!withdrawalCode) {
+      setWithdrawalError(t.withdrawalCodeRequiredHint);
+      return;
+    }
+
+    setSubmittingWithdrawal(true);
+    try {
+      const res = await api.submitWithdrawal({
+        bankName,
+        accountHolderName,
+        accountNumber,
+        ifscCode,
+        withdrawalCode,
+      });
+      setWithdrawalSuccess(res.message || t.withdrawalSuccessMessage);
+      setWithdrawalRequests((prev) => [res.request, ...prev]);
+      setWithdrawBankName('');
+      setWithdrawAccountNumber('');
+      setWithdrawIfsc('');
+      setWithdrawCode('');
+    } catch (err) {
+      setWithdrawalError(
+        err instanceof Error ? err.message : 'Unable to submit withdrawal request.'
+      );
+    } finally {
+      setSubmittingWithdrawal(false);
+    }
+  }
+
   const headerTitleMap: Record<ProfileSubView, string> = {
     menu: t.myProfile,
     'edit-profile': t.editProfile,
     orders: t.myOrders,
     addresses: t.myAddresses,
+    withdrawal: t.withdrawalTitle,
     'tracking-delivery': t.trackingDelivery,
     about: t.aboutKalakart,
   };
@@ -725,21 +824,22 @@ export function ProfileView({
   return (
     <div className="space-y-6 pb-8 max-w-3xl mx-auto">
       {/* Top Bar */}
-      <div className="flex items-center justify-between bg-[#6B1A1E] text-white rounded-2xl px-4 py-3.5 shadow-xs">
+      <div className="flex items-center justify-between gap-2 bg-[#6B1A1E] text-white rounded-2xl px-3 sm:px-4 py-3.5 shadow-xs">
         {subView !== 'menu' ? (
           <button
             type="button"
             onClick={() => onChangeSubView('menu')}
             aria-label={t.goBack}
-            className="min-w-[44px] min-h-[44px] rounded-xl hover:bg-white/10 flex items-center justify-center transition-colors"
+            className="min-h-[44px] px-3 rounded-xl hover:bg-white/10 inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold transition-colors shrink-0"
           >
-            <ArrowLeft className="w-5 h-5" />
+            <ArrowLeft className="w-4 h-4" />
+            <span>{t.backBtn}</span>
           </button>
         ) : (
-          <div className="w-[44px]" />
+          <div className="w-[68px] shrink-0" />
         )}
-        <h1 className="text-lg font-semibold">{headerTitleMap[subView]}</h1>
-        <div className="w-[44px]" />
+        <h1 className="text-lg font-semibold truncate">{headerTitleMap[subView]}</h1>
+        <div className="w-[68px] shrink-0" />
       </div>
 
       {subView === 'menu' && (
@@ -748,8 +848,32 @@ export function ProfileView({
           <section className="rounded-3xl bg-gradient-to-br from-[#6B1A1E] via-[#561317] to-[#3B0B0E] text-white p-5 sm:p-7 shadow-sm border border-[#8A262C]/40">
             {/* Username & Phone Number */}
             <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
-              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-[#FAF4EC] border-2 border-[#E6A82E] flex items-center justify-center text-xl sm:text-2xl font-display font-bold text-[#6B1A1E] shrink-0 shadow-xs">
-                {initials}
+              <div
+                role="img"
+                aria-label={user.name}
+                className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-br from-[#FAF4EC] to-[#F3E2C7] border-2 border-[#E6A82E] flex items-end justify-center shrink-0 shadow-xs overflow-hidden"
+              >
+                <svg
+                  viewBox="0 0 64 64"
+                  fill="none"
+                  aria-hidden="true"
+                  className="w-full h-full"
+                >
+                  <circle cx="32" cy="24" r="11.5" fill="#6B1A1E" />
+                  <path
+                    d="M11 60c0-11.6 9.4-21 21-21s21 9.4 21 21v4H11v-4z"
+                    fill="#6B1A1E"
+                  />
+                  <circle
+                    cx="32"
+                    cy="24"
+                    r="11.5"
+                    fill="none"
+                    stroke="#E6A82E"
+                    strokeOpacity="0.45"
+                    strokeWidth="1.5"
+                  />
+                </svg>
               </div>
               <div className="min-w-0 space-y-1">
                 <h2 className="font-display text-2xl sm:text-3xl font-bold text-white truncate leading-tight">
@@ -824,7 +948,7 @@ export function ProfileView({
                 setProfileError(null);
                 onChangeSubView('edit-profile');
               }}
-              className="w-full min-h-[60px] sm:min-h-[64px] px-4 sm:px-6 flex items-center justify-between hover:bg-[#FAF4EC] transition-colors text-left"
+              className="w-full min-h-[64px] px-4 sm:px-6 flex items-center justify-between hover:bg-[#FAF4EC] transition-colors text-left"
             >
               <div className="flex items-center gap-3.5">
                 <div className="w-9 h-9 rounded-xl bg-[#F8F1E8] flex items-center justify-center">
@@ -840,7 +964,7 @@ export function ProfileView({
             <button
               type="button"
               onClick={() => onChangeSubView('orders')}
-              className="w-full min-h-[60px] sm:min-h-[64px] px-4 sm:px-6 flex items-center justify-between hover:bg-[#FAF4EC] transition-colors text-left"
+              className="w-full min-h-[64px] px-4 sm:px-6 flex items-center justify-between hover:bg-[#FAF4EC] transition-colors text-left"
             >
               <div className="flex items-center gap-3.5">
                 <div className="w-9 h-9 rounded-xl bg-[#F8F1E8] flex items-center justify-center">
@@ -851,7 +975,7 @@ export function ProfileView({
                 </span>
               </div>
               <div className="flex items-center gap-2 text-xs text-[#76615A] tabular-nums">
-                <span>{orders.length}</span>
+                <span>{confirmedHistory.length + orders.length}</span>
                 <ChevronRight className="w-4 h-4" />
               </div>
             </button>
@@ -859,7 +983,7 @@ export function ProfileView({
             <button
               type="button"
               onClick={onOpenWishlist}
-              className="w-full min-h-[60px] sm:min-h-[64px] px-4 sm:px-6 flex items-center justify-between hover:bg-[#FAF4EC] transition-colors text-left"
+              className="w-full min-h-[64px] px-4 sm:px-6 flex items-center justify-between hover:bg-[#FAF4EC] transition-colors text-left"
             >
               <div className="flex items-center gap-3.5">
                 <div className="w-9 h-9 rounded-xl bg-[#F8F1E8] flex items-center justify-center">
@@ -896,6 +1020,26 @@ export function ProfileView({
                 <span>{addresses.length}</span>
                 <ChevronRight className="w-4 h-4" />
               </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setWithdrawalError(null);
+                setWithdrawalSuccess(null);
+                onChangeSubView('withdrawal');
+              }}
+              className="w-full min-h-[64px] px-5 sm:px-6 flex items-center justify-between hover:bg-[#FAF4EC] transition-colors text-left"
+            >
+              <div className="flex items-center gap-3.5">
+                <div className="w-9 h-9 rounded-xl bg-[#F8F1E8] flex items-center justify-center">
+                  <Landmark className="w-4 h-4 text-[#6B1A1E]" />
+                </div>
+                <span className="text-sm sm:text-base font-medium text-[#1F1614]">
+                  {t.withdrawalMenuTitle}
+                </span>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[#76615A]" />
             </button>
 
             <button
@@ -1015,7 +1159,7 @@ export function ProfileView({
           <button
             type="submit"
             disabled={savingProfile}
-            className="w-full sm:w-auto min-h-[46px] px-6 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-sm font-semibold transition-colors"
+            className="w-full sm:w-auto min-h-[48px] px-7 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-sm font-semibold transition-colors"
           >
             {savingProfile ? t.saving : t.saveChanges}
           </button>
@@ -1023,8 +1167,8 @@ export function ProfileView({
       )}
 
       {subView === 'orders' && (
-        <div className="space-y-4">
-          {orders.length === 0 ? (
+        <div className="space-y-5">
+          {confirmedHistory.length === 0 && orders.length === 0 ? (
             <div className="bg-white rounded-3xl border border-[#E7DACB] p-10 text-center">
               <Package className="w-8 h-8 text-[#6B1A1E] mx-auto mb-3" />
               <p className="font-display text-2xl font-semibold text-[#1F1614]">
@@ -1035,33 +1179,155 @@ export function ProfileView({
               </p>
             </div>
           ) : (
-            orders.map((order) => (
-              <div
-                key={order.id}
-                className="bg-white rounded-2xl border border-[#E7DACB] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-              >
-                <div className="space-y-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-[#1F1614] tabular-nums">
-                    <span>{t.orderWord} {order.id}</span>
-                    <span className="text-[#8C746C]">·</span>
-                    <span className="text-[#6B1A1E]">{orderStatusLabel(order.status)}</span>
+            <>
+              {/* Confirmed Order History (same as Cart Confirmed Order History) */}
+              {confirmedHistory.length > 0 && (
+                <section aria-label={t.confirmedOrderHistory} className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm sm:text-base font-bold text-[#1F1614]">
+                      {t.confirmedOrderHistory}
+                    </h2>
+                    <span className="text-xs text-[#76615A] tabular-nums">
+                      {confirmedHistory.length}{' '}
+                      {confirmedHistory.length === 1 ? t.orderSingular : t.orderPlural}
+                    </span>
                   </div>
-                  <p className="text-xs text-[#76615A]">
-                    {order.items.map((i) => `${i.title} × ${i.quantity}`).join(', ')}
-                  </p>
-                  <p className="text-xs text-[#5A423B] tabular-nums">
-                    {t.total}: ₹{order.total.toLocaleString('en-IN')} · {t.expectedLabel} {order.expectedDelivery}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onOpenOrderTrack(order)}
-                  className="min-h-[44px] px-4 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
-                >
-                  {t.trackOrderTitle}
-                </button>
-              </div>
-            ))
+
+                  <div className="bg-white rounded-2xl border border-[#E7DACB] divide-y divide-[#EFE4D6] overflow-hidden">
+                    {confirmedHistory.map((entry) => {
+                      const leadItem = entry.items[0];
+                      const linkedProduct = leadItem
+                        ? products.find((p) => p.id === leadItem.productId)
+                        : undefined;
+                      const itemsLine = entry.items
+                        .map((item) => `${item.title} × ${item.quantity}`)
+                        .join(', ');
+                      const codesLine = entry.items.map((item) => item.code).join(', ');
+
+                      return (
+                        <article
+                          key={entry.id}
+                          className="p-3.5 sm:p-4 flex items-center gap-3.5 sm:gap-4 hover:bg-[#FCF9F5] transition-colors"
+                        >
+                          {linkedProduct ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenProduct(linkedProduct)}
+                              aria-label={leadItem.title}
+                              className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-[#F5ECE2] overflow-hidden shrink-0 block border border-[#EFE4D6]"
+                            >
+                              <ProductMedia
+                                image={leadItem.image ?? linkedProduct.image}
+                                svgKey={leadItem.svgKey ?? linkedProduct.svgKey}
+                                alt={leadItem.title}
+                                className="w-full h-full object-cover hover:scale-[1.04] transition-transform duration-300"
+                              />
+                            </button>
+                          ) : (
+                            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-[#F5ECE2] overflow-hidden shrink-0 border border-[#EFE4D6] flex items-center justify-center">
+                              {leadItem ? (
+                                <ProductMedia
+                                  image={leadItem.image}
+                                  svgKey={leadItem.svgKey}
+                                  alt={leadItem.title}
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <ShoppingBag className="w-6 h-6 text-[#6B1A1E]" />
+                              )}
+                            </div>
+                          )}
+
+                          <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-4">
+                            <div className="min-w-0">
+                              <p className="text-[11px] sm:text-xs text-[#6B1A1E] font-semibold truncate tabular-nums">
+                                {entry.id} · {entry.packageTitle} · {entry.commissionPercent}%
+                              </p>
+                              {linkedProduct ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenProduct(linkedProduct)}
+                                  className="text-sm sm:text-base font-bold text-[#1F1614] hover:text-[#6B1A1E] text-left block truncate max-w-full"
+                                >
+                                  {itemsLine || entry.packageTitle}
+                                </button>
+                              ) : (
+                                <p className="text-sm sm:text-base font-bold text-[#1F1614] truncate">
+                                  {itemsLine || entry.packageTitle}
+                                </p>
+                              )}
+                              <p className="text-xs text-[#6B544D] truncate mt-0.5 tabular-nums">
+                                {codesLine ? `${t.codeLabel}: ${codesLine} · ` : ''}
+                                {t.orderPriceLabel}: ₹{formatBalance(entry.subtotal)}
+                              </p>
+                              {linkedProduct && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenProduct(linkedProduct)}
+                                  className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-[#6B1A1E] hover:underline"
+                                >
+                                  <span>{t.viewProductBtn}</span>
+                                  <ChevronRight className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-center gap-1.5 shrink-0 tabular-nums">
+                              <span className="text-sm sm:text-base font-bold text-[#065F46]">
+                                +₹{formatBalance(entry.commissionEarned)}
+                              </span>
+                              <span className="text-[11px] text-[#76615A] whitespace-nowrap">
+                                {t.confirmedWord} {formatSavedTime(entry.createdAt)}
+                              </span>
+                            </div>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {/* Regular Tracked Checkout Orders */}
+              {orders.length > 0 && (
+                <section className="space-y-3">
+                  {confirmedHistory.length > 0 && (
+                    <h2 className="text-sm sm:text-base font-bold text-[#1F1614]">
+                      {t.trackOrderTitle}
+                    </h2>
+                  )}
+                  <div className="space-y-3">
+                    {orders.map((order) => (
+                      <div
+                        key={order.id}
+                        className="bg-white rounded-2xl border border-[#E7DACB] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-[#1F1614] tabular-nums">
+                            <span>{t.orderWord} {order.id}</span>
+                            <span className="text-[#8C746C]">·</span>
+                            <span className="text-[#6B1A1E]">{orderStatusLabel(order.status)}</span>
+                          </div>
+                          <p className="text-xs text-[#76615A]">
+                            {order.items.map((i) => `${i.title} × ${i.quantity}`).join(', ')}
+                          </p>
+                          <p className="text-xs text-[#5A423B] tabular-nums">
+                            {t.total}: ₹{order.total.toLocaleString('en-IN')} · {t.expectedLabel} {order.expectedDelivery}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onOpenOrderTrack(order)}
+                          className="min-h-[46px] px-5 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors"
+                        >
+                          {t.trackOrderTitle}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </>
           )}
         </div>
       )}
@@ -1105,7 +1371,7 @@ export function ProfileView({
                       onChangeSubView('tracking-delivery');
                       void runDeliveryLookup(code);
                     }}
-                    className="min-h-[38px] px-3 rounded-lg bg-[#6B1A1E] hover:bg-[#541216] text-xs font-semibold text-white inline-flex items-center gap-1.5"
+                    className="min-h-[42px] px-3.5 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-colors"
                   >
                     <Truck className="w-3.5 h-3.5" />
                     <span>{t.traceMyDelivery}</span>
@@ -1115,7 +1381,7 @@ export function ProfileView({
                   <button
                     type="button"
                     onClick={() => onSetDefaultAddress(addr.id)}
-                    className="min-h-[38px] px-3 rounded-lg border border-[#E2D5C6] text-xs font-medium text-[#5A423B] hover:bg-[#FAF4EC]"
+                    className="min-h-[42px] px-3.5 rounded-xl border border-[#CBB6A0] bg-[#FAF4EC]/60 hover:bg-[#FAF4EC] text-xs font-semibold text-[#5A423B] transition-colors"
                   >
                     {t.setDefault}
                   </button>
@@ -1123,10 +1389,11 @@ export function ProfileView({
                 <button
                   type="button"
                   onClick={() => onDeleteAddress(addr.id)}
-                  aria-label="Delete"
-                  className="min-w-[38px] min-h-[38px] rounded-lg hover:bg-[#FDF2F2] text-[#8A1C1C] flex items-center justify-center"
+                  aria-label={t.deleteBtn}
+                  className="min-h-[42px] px-3 rounded-xl border border-[#F2C6C6] bg-[#FDF2F2]/70 hover:bg-[#FDF2F2] text-[#8A1C1C] inline-flex items-center gap-1.5 text-xs font-semibold transition-colors"
                 >
-                  <Trash2 className="w-4 h-4" />
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{t.deleteBtn}</span>
                 </button>
               </div>
             </div>
@@ -1190,11 +1457,282 @@ export function ProfileView({
             <button
               type="submit"
               disabled={savingAddress}
-              className="min-h-[44px] px-5 rounded-xl bg-[#6B1A1E] text-white text-xs font-semibold hover:bg-[#541216] transition-colors"
+              className="w-full sm:w-auto min-h-[48px] px-6 rounded-xl bg-[#6B1A1E] text-white text-sm font-semibold hover:bg-[#541216] transition-colors"
             >
               {savingAddress ? t.adding : t.addAddressBtn}
             </button>
           </form>
+        </div>
+      )}
+
+      {subView === 'withdrawal' && (
+        <div className="space-y-5">
+          {/* Available Balance Summary */}
+          <div className="rounded-3xl bg-gradient-to-br from-[#6B1A1E] via-[#561317] to-[#3B0B0E] text-white p-5 sm:p-6 flex items-center justify-between gap-4 border border-[#8A262C]/40 shadow-xs">
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[#F7E8D8]/85">
+                <Wallet className="w-3.5 h-3.5 text-[#F3D8A4]" />
+                <span>{t.availableBalanceLabel}</span>
+              </div>
+              <p
+                className={`text-2xl sm:text-3xl font-bold tabular-nums ${
+                  user.balance < 0 ? 'text-[#FCA5A5]' : 'text-[#F3D8A4]'
+                }`}
+              >
+                {user.balance < 0
+                  ? `-₹${formatBalance(Math.abs(user.balance))}`
+                  : `₹${formatBalance(user.balance)}`}
+              </p>
+            </div>
+            <div className="w-12 h-12 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0">
+              <Landmark className="w-6 h-6 text-[#F3D8A4]" />
+            </div>
+          </div>
+
+          {/* Bank Account Details & Withdrawal Code Form */}
+          <form
+            onSubmit={handleSubmitWithdrawal}
+            className="bg-white rounded-3xl border border-[#E7DACB] p-5 sm:p-6 space-y-4"
+          >
+            <div>
+              <h2 className="text-base sm:text-lg font-bold text-[#1F1614]">
+                {t.withdrawalTitle}
+              </h2>
+              <p className="text-xs sm:text-sm text-[#76615A] mt-0.5">
+                {t.withdrawalSubtitle}
+              </p>
+            </div>
+
+            {withdrawalSuccess && (
+              <div
+                role="status"
+                className="rounded-2xl bg-[#ECFDF5] border border-[#A7F3D0] px-4 py-3.5 text-sm text-[#065F46] flex items-start gap-2.5"
+              >
+                <Check className="w-5 h-5 text-[#059669] shrink-0 mt-0.5" />
+                <p className="font-medium leading-relaxed">{withdrawalSuccess}</p>
+              </div>
+            )}
+
+            {withdrawalError && (
+              <div
+                role="alert"
+                className="rounded-2xl bg-[#FDF2F2] border border-[#F2C6C6] px-4 py-3 text-sm text-[#8A1C1C]"
+              >
+                {withdrawalError}
+              </div>
+            )}
+
+            <div className="space-y-3.5">
+              <div>
+                <label
+                  htmlFor="withdraw-bank-name"
+                  className="block text-xs font-semibold text-[#5A423B] mb-1.5"
+                >
+                  1. {t.bankNameLabel}
+                </label>
+                <input
+                  id="withdraw-bank-name"
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={100}
+                  value={withdrawBankName}
+                  onChange={(e) => {
+                    setWithdrawBankName(e.target.value);
+                    if (withdrawalError) setWithdrawalError(null);
+                  }}
+                  placeholder={t.bankNamePlaceholder}
+                  className="w-full min-h-[46px] px-4 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm text-[#1F1614] focus:outline-none focus:ring-2 focus:ring-[#6B1A1E]/25 focus:border-[#6B1A1E]"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="withdraw-holder-name"
+                  className="block text-xs font-semibold text-[#5A423B] mb-1.5"
+                >
+                  2. {t.accountHolderNameLabel}
+                </label>
+                <input
+                  id="withdraw-holder-name"
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={100}
+                  value={withdrawHolderName}
+                  onChange={(e) => {
+                    setWithdrawHolderName(e.target.value);
+                    if (withdrawalError) setWithdrawalError(null);
+                  }}
+                  placeholder={t.accountHolderNamePlaceholder}
+                  className="w-full min-h-[46px] px-4 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm text-[#1F1614] focus:outline-none focus:ring-2 focus:ring-[#6B1A1E]/25 focus:border-[#6B1A1E]"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="withdraw-account-number"
+                  className="block text-xs font-semibold text-[#5A423B] mb-1.5"
+                >
+                  3. {t.accountNumberLabel}
+                </label>
+                <input
+                  id="withdraw-account-number"
+                  type="text"
+                  inputMode="numeric"
+                  required
+                  maxLength={24}
+                  value={withdrawAccountNumber}
+                  onChange={(e) => {
+                    setWithdrawAccountNumber(e.target.value.replace(/[^\d]/g, '').slice(0, 24));
+                    if (withdrawalError) setWithdrawalError(null);
+                  }}
+                  placeholder={t.accountNumberPlaceholder}
+                  className="w-full min-h-[46px] px-4 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm text-[#1F1614] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#6B1A1E]/25 focus:border-[#6B1A1E]"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="withdraw-ifsc"
+                  className="block text-xs font-semibold text-[#5A423B] mb-1.5"
+                >
+                  4. {t.ifscLabel}
+                </label>
+                <input
+                  id="withdraw-ifsc"
+                  type="text"
+                  required
+                  maxLength={11}
+                  value={withdrawIfsc}
+                  onChange={(e) => {
+                    setWithdrawIfsc(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11));
+                    if (withdrawalError) setWithdrawalError(null);
+                  }}
+                  placeholder={t.ifscPlaceholder}
+                  className="w-full min-h-[46px] px-4 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm text-[#1F1614] uppercase tracking-wider tabular-nums focus:outline-none focus:ring-2 focus:ring-[#6B1A1E]/25 focus:border-[#6B1A1E]"
+                />
+              </div>
+            </div>
+
+            {/* Withdrawal Code & Submit Button */}
+            <div className="pt-4 border-t border-[#EFE4D6] space-y-3.5">
+              <div>
+                <label
+                  htmlFor="withdraw-code"
+                  className="block text-xs font-semibold text-[#5A423B] mb-1.5"
+                >
+                  {t.withdrawalCodeLabel}
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-[#6B1A1E] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="withdraw-code"
+                    type={showWithdrawCode ? 'text' : 'password'}
+                    autoComplete="off"
+                    maxLength={64}
+                    value={withdrawCode}
+                    onChange={(e) => {
+                      setWithdrawCode(e.target.value);
+                      if (withdrawalError) setWithdrawalError(null);
+                    }}
+                    placeholder={t.withdrawalCodePlaceholder}
+                    className="w-full min-h-[46px] pl-10 pr-11 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm text-[#1F1614] focus:outline-none focus:ring-2 focus:ring-[#6B1A1E]/25 focus:border-[#6B1A1E]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowWithdrawCode((prev) => !prev)}
+                    aria-label={showWithdrawCode ? 'Hide withdrawal code' : 'Show withdrawal code'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 min-w-[34px] min-h-[34px] rounded-lg hover:bg-[#EFE4D6] flex items-center justify-center text-[#76615A]"
+                  >
+                    {showWithdrawCode ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+                <p className="text-[11px] text-[#76615A] mt-1.5">
+                  {t.withdrawalCodeRequiredHint}
+                </p>
+              </div>
+
+              <button
+                type="submit"
+                disabled={submittingWithdrawal || !withdrawCode.trim()}
+                className="w-full min-h-[52px] px-6 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] disabled:opacity-50 disabled:cursor-not-allowed text-white text-base font-bold inline-flex items-center justify-center gap-2 transition-colors"
+              >
+                <Landmark className="w-5 h-5" />
+                <span>{submittingWithdrawal ? t.submittingWithdrawal : t.withdrawalBtn}</span>
+              </button>
+            </div>
+          </form>
+
+          {/* Recent Withdrawal Requests */}
+          <div className="bg-white rounded-3xl border border-[#E7DACB] p-5 sm:p-6 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-[#1F1614]">
+                {t.withdrawalHistoryTitle}
+              </h3>
+              <button
+                type="button"
+                disabled={loadingWithdrawals}
+                onClick={() => void loadMyWithdrawals()}
+                className="min-h-[40px] px-3.5 rounded-xl border border-[#DFD0C0] hover:bg-[#FAF4EC] text-xs font-semibold text-[#6B1A1E] inline-flex items-center gap-1.5 transition-colors"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingWithdrawals ? 'animate-spin' : ''}`} />
+                <span>{t.refreshDeliveryStatus}</span>
+              </button>
+            </div>
+
+            {loadingWithdrawals && withdrawalRequests.length === 0 ? (
+              <p className="text-xs text-[#76615A] py-2">Loading...</p>
+            ) : withdrawalRequests.length === 0 ? (
+              <p className="text-xs text-[#76615A] py-2">{t.noWithdrawalsYet}</p>
+            ) : (
+              <div className="divide-y divide-[#F2E7DA]">
+                {withdrawalRequests.map((reqItem) => {
+                  const statusLabel =
+                    reqItem.status === 'approved'
+                      ? t.withdrawalStatusApproved
+                      : reqItem.status === 'rejected'
+                        ? t.withdrawalStatusRejected
+                        : t.withdrawalStatusPending;
+                  const statusClass =
+                    reqItem.status === 'approved'
+                      ? 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]'
+                      : reqItem.status === 'rejected'
+                        ? 'bg-[#FDF2F2] text-[#8A1C1C] border-[#F2C6C6]'
+                        : 'bg-[#FFFBEB] text-[#92400E] border-[#FDE68A]';
+                  return (
+                    <div key={reqItem.id} className="py-3 first:pt-1 last:pb-1 space-y-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-[#1F1614] truncate">
+                            {reqItem.bankName} · {reqItem.accountHolderName}
+                          </p>
+                          <p className="text-xs text-[#5A423B] tabular-nums">
+                            {reqItem.id} · {reqItem.accountNumberMasked} · {reqItem.ifscCode}
+                          </p>
+                        </div>
+                        <span
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 ${statusClass}`}
+                        >
+                          {reqItem.status === 'pending' && <Clock className="w-3 h-3" />}
+                          {reqItem.status === 'approved' && <Check className="w-3 h-3" />}
+                          {statusLabel}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#76615A]">
+                        {formatSavedTime(reqItem.createdAt)}
+                        {reqItem.adminNote ? ` · ${reqItem.adminNote}` : ''}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -1235,7 +1773,7 @@ export function ProfileView({
                       void loadMyLatestDelivery();
                     }
                   }}
-                  className="min-h-[36px] px-3 rounded-xl border border-[#DFD0C0] hover:bg-[#FAF4EC] text-xs font-semibold text-[#6B1A1E] inline-flex items-center gap-1.5 shrink-0"
+                  className="min-h-[40px] px-3.5 rounded-xl border border-[#DFD0C0] hover:bg-[#FAF4EC] text-xs font-semibold text-[#6B1A1E] inline-flex items-center gap-1.5 shrink-0 transition-colors"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${searchingDelivery ? 'animate-spin' : ''}`} />
                   <span>{t.refreshDeliveryStatus}</span>
@@ -1425,7 +1963,9 @@ export function ProfileView({
             <div className="flex justify-center">
               <KalaKartLotusLogo className="w-12 h-12" />
             </div>
-            <h2 className="font-display text-4xl font-bold text-[#6B1A1E]">KalaKart</h2>
+            <h2 className="font-display text-4xl font-bold text-[#6B1A1E]">
+              {branding.companyName}
+            </h2>
             <p className="text-sm font-semibold text-[#5A181B]">{t.handmadeInIndia}</p>
             <p className="text-lg font-display italic text-[#4B3934]">
               {t.aboutTagline}

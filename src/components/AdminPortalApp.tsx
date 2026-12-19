@@ -1,12 +1,15 @@
 import { useState } from 'react';
-import { ExternalLink, Shield } from 'lucide-react';
+import { ExternalLink } from 'lucide-react';
+import { useBranding } from '../lib/branding';
 import { AdminView } from './AdminView';
+import { KalaKartLotusLogo } from './ArtisanalArtwork';
 
 interface AdminPortalAppProps {
   onOpenStorefront: () => void;
 }
 
 export function AdminPortalApp({ onOpenStorefront }: AdminPortalAppProps) {
+  const { branding } = useBranding();
   const [hasAdminSession, setHasAdminSession] = useState(false);
 
   function notifyCatalogSync() {
@@ -25,12 +28,12 @@ export function AdminPortalApp({ onOpenStorefront }: AdminPortalAppProps) {
       <header className="sticky top-0 z-30 bg-[#1B1311] text-white border-b border-[#3A2823]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3 sm:gap-4">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-[#6B1A1E] border border-[#E6A82E]/50 flex items-center justify-center shrink-0">
-              <Shield className="w-4 h-4 text-[#F3D8A4]" />
+            <div className="w-9 h-9 rounded-xl bg-[#6B1A1E] border border-[#E6A82E]/50 flex items-center justify-center shrink-0 overflow-hidden p-1">
+              <KalaKartLotusLogo className="w-full h-full" />
             </div>
             <div className="min-w-0">
               <span className="font-display text-base sm:text-xl font-bold tracking-tight text-white block leading-none truncate">
-                KalaKart Admin Console
+                {branding.companyName} Admin Console
               </span>
               <span className="text-[11px] text-[#D7C2B0] hidden sm:block mt-0.5">
                 Dedicated Backend Management Portal

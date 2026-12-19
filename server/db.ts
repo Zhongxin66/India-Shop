@@ -173,6 +173,20 @@ db.exec(`
     quantity INTEGER NOT NULL,
     FOREIGN KEY (commission_order_id) REFERENCES commission_orders(id) ON DELETE CASCADE
   );
+
+  CREATE TABLE IF NOT EXISTS withdrawal_requests (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    bank_name TEXT NOT NULL,
+    account_holder_name TEXT NOT NULL,
+    account_number TEXT NOT NULL,
+    ifsc_code TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    admin_note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
 `);
 
 const userColumns = db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;

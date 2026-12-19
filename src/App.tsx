@@ -25,6 +25,7 @@ import {
   syncWishlistItemToFirestore,
 } from './lib/firestoreSync';
 import { useFirebase } from './components/FirebaseProvider';
+import { useBranding } from './lib/branding';
 import { useLanguage } from './lib/i18n';
 import { PRODUCTS, type Product } from './shared/catalog';
 import {
@@ -58,6 +59,7 @@ import { ProfileView, TrackOrderView } from './components/AccountAndOrderViews';
 import { CategoriesView, HomeView, ProductDetailView } from './components/StorefrontViews';
 
 export default function App() {
+  const { branding } = useBranding();
   const [view, setView] = useState<ViewKey>('home');
   const [previousView, setPreviousView] = useState<ViewKey>('home');
   const [profileSubView, setProfileSubView] = useState<ProfileSubView>('menu');
@@ -956,7 +958,7 @@ export default function App() {
           >
             <KalaKartLotusLogo className="w-7 h-7" />
             <span className="font-display text-2xl font-bold tracking-tight text-[#6B1A1E]">
-              KalaKart
+              {branding.companyName}
             </span>
           </button>
 
@@ -1017,15 +1019,16 @@ export default function App() {
                   setProfileSubView('menu');
                   navigateTo('profile');
                 }}
-                className="min-h-[40px] px-4 py-2 rounded-lg bg-[#6B1A1E] hover:bg-[#541216] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
               >
-                {user.name}
+                <UserIcon className="w-4 h-4" />
+                <span>{t.navProfile} · {user.name.split(' ')[0]}</span>
               </button>
             ) : (
               <button
                 type="button"
                 onClick={() => setAuthModalOpen(true)}
-                className="min-h-[40px] px-4 py-2 rounded-lg bg-[#6B1A1E] hover:bg-[#541216] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                className="min-h-[44px] px-5 py-2 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
               >
                 {t.signIn}
               </button>
@@ -1138,6 +1141,8 @@ export default function App() {
             subView={profileSubView}
             onChangeSubView={setProfileSubView}
             orders={orders}
+            confirmedHistory={confirmedHistory}
+            products={products}
             addresses={addresses}
             wishlistCount={wishlistIds.length}
             onAuthSuccess={handleAuthSuccess}
@@ -1150,6 +1155,7 @@ export default function App() {
               setActiveOrder(order);
               navigateTo('track-order');
             }}
+            onOpenProduct={handleOpenProduct}
             onOpenWishlist={() => navigateTo('wishlist')}
           />
         )}
@@ -1159,7 +1165,9 @@ export default function App() {
       <footer className="hidden md:block border-t border-[#E7DACB] bg-[#F5ECE2] py-8 px-6">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#6B544D]">
           <div className="flex items-center gap-2">
-            <span className="font-display text-lg font-bold text-[#6B1A1E]">KalaKart</span>
+            <span className="font-display text-lg font-bold text-[#6B1A1E]">
+              {branding.companyName}
+            </span>
             <span>·</span>
             <span>{t.footerTagline}</span>
           </div>
@@ -1170,7 +1178,7 @@ export default function App() {
                 setProfileSubView('about');
                 navigateTo('profile');
               }}
-              className="hover:text-[#1F1614]"
+              className="min-h-[40px] px-3 rounded-lg hover:bg-[#EAE0D3] hover:text-[#1F1614] font-medium transition-colors"
             >
               {t.aboutUs}
             </button>
@@ -1180,11 +1188,11 @@ export default function App() {
                 setProfileSubView('tracking-delivery');
                 navigateTo('profile');
               }}
-              className="hover:text-[#1F1614]"
+              className="min-h-[40px] px-3 rounded-lg hover:bg-[#EAE0D3] hover:text-[#1F1614] font-medium transition-colors"
             >
               {t.trackingDelivery}
             </button>
-            <span>{t.footerCopyright}</span>
+            <span>{t.footerCopyright.replace(/KalaKart/g, branding.companyName)}</span>
           </div>
         </div>
       </footer>
@@ -1198,8 +1206,8 @@ export default function App() {
           <button
             type="button"
             onClick={() => navigateTo('home')}
-            className={`min-h-[48px] flex flex-col items-center justify-center gap-1 text-[10px] font-medium ${
-              view === 'home' ? 'text-[#6B1A1E] font-semibold' : 'text-[#5A423B]'
+            className={`min-h-[52px] flex flex-col items-center justify-center gap-1 text-[11px] font-semibold ${
+              view === 'home' ? 'text-[#6B1A1E]' : 'text-[#5A423B]'
             }`}
           >
             <Home className="w-5 h-5" />
@@ -1209,8 +1217,8 @@ export default function App() {
           <button
             type="button"
             onClick={() => navigateTo('categories')}
-            className={`min-h-[48px] flex flex-col items-center justify-center gap-1 text-[10px] font-medium ${
-              view === 'categories' ? 'text-[#6B1A1E] font-semibold' : 'text-[#5A423B]'
+            className={`min-h-[52px] flex flex-col items-center justify-center gap-1 text-[11px] font-semibold ${
+              view === 'categories' ? 'text-[#6B1A1E]' : 'text-[#5A423B]'
             }`}
           >
             <Grid2x2 className="w-5 h-5" />
@@ -1220,9 +1228,9 @@ export default function App() {
           <button
             type="button"
             onClick={() => navigateTo('cart')}
-            className={`relative min-h-[48px] flex flex-col items-center justify-center gap-1 text-[10px] font-medium ${
+            className={`relative min-h-[52px] flex flex-col items-center justify-center gap-1 text-[11px] font-semibold ${
               view === 'cart' || view === 'checkout'
-                ? 'text-[#6B1A1E] font-semibold'
+                ? 'text-[#6B1A1E]'
                 : 'text-[#5A423B]'
             }`}
           >
@@ -1240,8 +1248,8 @@ export default function App() {
           <button
             type="button"
             onClick={() => navigateTo('wishlist')}
-            className={`min-h-[48px] flex flex-col items-center justify-center gap-1 text-[10px] font-medium ${
-              view === 'wishlist' ? 'text-[#6B1A1E] font-semibold' : 'text-[#5A423B]'
+            className={`min-h-[52px] flex flex-col items-center justify-center gap-1 text-[11px] font-semibold ${
+              view === 'wishlist' ? 'text-[#6B1A1E]' : 'text-[#5A423B]'
             }`}
           >
             <Heart className="w-5 h-5" />
@@ -1254,9 +1262,9 @@ export default function App() {
               setProfileSubView('menu');
               navigateTo('profile');
             }}
-            className={`min-h-[48px] flex flex-col items-center justify-center gap-1 text-[10px] font-medium ${
+            className={`min-h-[52px] flex flex-col items-center justify-center gap-1 text-[11px] font-semibold ${
               view === 'profile' || view === 'track-order'
-                ? 'text-[#6B1A1E] font-semibold'
+                ? 'text-[#6B1A1E]'
                 : 'text-[#5A423B]'
             }`}
           >
@@ -1375,24 +1383,35 @@ export default function App() {
             onClose={() => setShowConfirmCountdown(false)}
             onCompleteDone={async () => {
               setShowConfirmCountdown(false);
+              const previousCart = [...cartItems];
               if (user) {
                 try {
                   const res = await api.claimCommission(
-                    cartItems,
+                    previousCart,
                     activeCommissionPackage.id
                   );
                   setUser(res.user);
+                  setCartItems([]);
                   if (res.historyEntry) {
                     setConfirmedHistory((prev) => [
                       res.historyEntry,
                       ...prev.filter((entry) => entry.id !== res.historyEntry.id),
                     ]);
                   }
-                  if (activeFirebaseUid && res.historyEntry) {
-                    void syncCommissionHistoryToFirestore(
-                      activeFirebaseUid,
-                      res.historyEntry
-                    ).catch(() => {});
+                  if (activeFirebaseUid) {
+                    if (res.historyEntry) {
+                      void syncCommissionHistoryToFirestore(
+                        activeFirebaseUid,
+                        res.historyEntry
+                      ).catch(() => {});
+                    }
+                    for (const item of previousCart) {
+                      void syncCartItemToFirestore(
+                        activeFirebaseUid,
+                        item.productId,
+                        0
+                      ).catch(() => {});
+                    }
                   }
                   const notifRes = await api.getNotifications();
                   setNotifications(notifRes.notifications);
@@ -1435,6 +1454,7 @@ export default function App() {
                   })),
                 };
                 setConfirmedHistory((prev) => [localEntry, ...prev]);
+                setCartItems([]);
                 showToast(
                   lang === 'hi'
                     ? `ऑर्डर कन्फर्म हुआ! ${activeCommissionPackage.percent}% कमीशन अर्जित।`

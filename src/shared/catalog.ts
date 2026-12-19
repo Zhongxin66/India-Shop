@@ -310,12 +310,11 @@ export const PRODUCTS: Product[] = [
   },
 ];
 
-export const SHIPPING_FEE = 99;
-export const FREE_SHIPPING_THRESHOLD = 3000;
+export const SHIPPING_FEE = 0;
+export const FREE_SHIPPING_THRESHOLD = 0;
 
-export function calculateShipping(subtotal: number): number {
-  if (subtotal <= 0) return 0;
-  return subtotal >= FREE_SHIPPING_THRESHOLD ? 0 : SHIPPING_FEE;
+export function calculateShipping(_subtotal: number): number {
+  return 0;
 }
 
 export function getProductById(id: string): Product | undefined {

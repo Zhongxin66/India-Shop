@@ -199,6 +199,26 @@ function upsertAdminSetting(key: string, value: string): void {
   ).run(key, value, new Date().toISOString());
 }
 
+export interface CompanyBranding {
+  companyName: string;
+  logoUrl: string;
+}
+
+export function getCompanyBranding(): CompanyBranding {
+  const nameRow = db
+    .prepare("SELECT value FROM admin_settings WHERE key = 'company_name'")
+    .get() as { value: string } | undefined;
+  const logoRow = db
+    .prepare("SELECT value FROM admin_settings WHERE key = 'company_logo_url'")
+    .get() as { value: string } | undefined;
+
+  const companyName = cleanText(nameRow?.value, 80) || 'KalaKart';
+  const rawLogo = cleanText(logoRow?.value, 500);
+  const logoUrl = rawLogo && isSafeImagePath(rawLogo) ? rawLogo : '';
+
+  return { companyName, logoUrl };
+}
+
 export const adminRouter = express.Router();
 
 // Check whether Admin & Staff login are initialized
@@ -656,6 +676,20 @@ adminRouter.patch('/users/:id', requireAdminOrStaff, (req: AdminRequest, res) =>
       accountStatus,
       defaultPaymentMethod,
       userId
+    );
+  }
+
+  const depositedAmount = Math.round((nextBalance - existing.balance) * 100) / 100;
+  if (depositedAmount > 0) {
+    db.prepare(
+      `INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
+       VALUES (?, ?, ?, ?, 0, ?)`
+    ).run(
+      crypto.randomUUID(),
+      userId,
+      'Deposit Payment Received',
+      `₹${depositedAmount.toLocaleString('en-IN')} has been deposited to your KalaKart balance.`,
+      new Date().toISOString()
     );
   }
 
@@ -1258,17 +1292,6 @@ adminRouter.post('/addresses/:id/tracking-photo', (req, res) => {
     ).run(syncedOrderStatus, addr.user_id, trackingCode, addr.delivery_id || trackingCode);
   }
 
-  db.prepare(
-    `INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
-     VALUES (?, ?, ?, ?, 0, ?)`
-  ).run(
-    crypto.randomUUID(),
-    addr.user_id,
-    `Delivery Update: ${checkpointStage}`,
-    `Delivery ID ${trackingCode} updated to "${checkpointStage}" (${companyOrigin} → ${addr.city}). Open Trace My Delivery to view live status and map.`,
-    capturedAt
-  );
-
   res.status(201).json({
     photo: {
       id,
@@ -1602,16 +1625,6 @@ adminRouter.patch('/cart-orders/history/:historyId/adjust', (req, res) => {
         nextItemCount,
         historyId
       );
-      db.prepare(
-        `INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
-         VALUES (?, ?, ?, ?, 0, ?)`
-      ).run(
-        crypto.randomUUID(),
-        existing.user_id,
-        action === 'add' ? 'Product Order Quantity Added' : 'Product Order Quantity Reduced',
-        `${notificationProductTitle} quantity in order ${historyId} was ${action === 'add' ? 'increased' : 'reduced'} by ${quantity}.`,
-        new Date().toISOString()
-      );
       db.exec('COMMIT;');
     } catch (err) {
       db.exec('ROLLBACK;');
@@ -1662,16 +1675,6 @@ adminRouter.patch('/cart-orders/history/:historyId/adjust', (req, res) => {
           nextOrderTotal,
           historyId
         );
-        db.prepare(
-          `INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
-           VALUES (?, ?, ?, ?, 0, ?)`
-        ).run(
-          crypto.randomUUID(),
-          existing.user_id,
-          'Product Order Quantity Added',
-          `${notificationProductTitle} (× ${quantity}) was added to order ${historyId}.`,
-          new Date().toISOString()
-        );
         db.exec('COMMIT;');
       } catch (err) {
         db.exec('ROLLBACK;');
@@ -1699,16 +1702,6 @@ adminRouter.patch('/cart-orders/history/:historyId/adjust', (req, res) => {
           db.prepare('UPDATE commission_orders SET item_count = ? WHERE id = ?').run(
             nextOrderTotal,
             historyId
-          );
-          db.prepare(
-            `INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
-             VALUES (?, ?, ?, ?, 0, ?)`
-          ).run(
-            crypto.randomUUID(),
-            existing.user_id,
-            'Product Order Quantity Added',
-            `${notificationProductTitle} quantity in order ${historyId} was increased by ${quantity} (now × ${nextItemQty}).`,
-            new Date().toISOString()
           );
           db.exec('COMMIT;');
         } catch (err) {
@@ -1752,18 +1745,6 @@ adminRouter.patch('/cart-orders/history/:historyId/adjust', (req, res) => {
           db.prepare('UPDATE commission_orders SET item_count = ? WHERE id = ?').run(
             nextOrderTotal,
             historyId
-          );
-          db.prepare(
-            `INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
-             VALUES (?, ?, ?, ?, 0, ?)`
-          ).run(
-            crypto.randomUUID(),
-            existing.user_id,
-            'Product Order Quantity Reduced',
-            nextItemQty === 0
-              ? `${notificationProductTitle} was removed from order ${historyId}.`
-              : `${notificationProductTitle} quantity in order ${historyId} was reduced by ${quantity} (now × ${nextItemQty}).`,
-            new Date().toISOString()
           );
           db.exec('COMMIT;');
         } catch (err) {
@@ -1863,17 +1844,6 @@ adminRouter.post('/cart-orders/user/:userId/history', (req, res) => {
       quantity
     );
 
-    db.prepare(
-      `INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
-       VALUES (?, ?, ?, ?, 0, ?)`
-    ).run(
-      crypto.randomUUID(),
-      userId,
-      'Product Order Added to History',
-      `${selectedProduct.title} × ${quantity} was added to your KalaKart order history.`,
-      now
-    );
-
     db.exec('COMMIT;');
   } catch (err) {
     db.exec('ROLLBACK;');
@@ -1889,22 +1859,473 @@ adminRouter.post('/cart-orders/user/:userId/history', (req, res) => {
   });
 });
 
+const SAFE_UPLOAD_FILENAME_RE = /^(prod|logo)-[a-zA-Z0-9_-]{4,80}\.(png|jpg|jpeg|webp|gif)$/i;
+const EXT_TO_MIME: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+};
+
+function readUploadedMediaAsset(filename: string): {
+  mediaId: string;
+  filename: string;
+  contentType: string;
+  dataUrl: string;
+} | null {
+  if (!SAFE_UPLOAD_FILENAME_RE.test(filename)) return null;
+  const resolvedUploadsDir = path.resolve(uploadsDir);
+  const fullPath = path.resolve(resolvedUploadsDir, filename);
+  if (!fullPath.startsWith(resolvedUploadsDir + path.sep)) return null;
+  if (!fs.existsSync(fullPath)) return null;
+
+  const stat = fs.statSync(fullPath);
+  if (!stat.isFile() || stat.size === 0 || stat.size > 3 * 1024 * 1024) return null;
+
+  const ext = path.extname(filename).slice(1).toLowerCase();
+  const contentType = EXT_TO_MIME[ext];
+  if (!contentType) return null;
+
+  const buf = fs.readFileSync(fullPath);
+  if (!matchesImageMagicBytes(buf, ext === 'jpeg' ? 'jpg' : ext)) return null;
+
+  const mediaId = filename.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const dataUrl = `data:${contentType};base64,${buf.toString('base64')}`;
+  return { mediaId, filename, contentType, dataUrl };
+}
+
+function restoreUploadedMediaAsset(
+  filename: string,
+  dataUrl: string,
+  overwrite = false
+): boolean {
+  if (!SAFE_UPLOAD_FILENAME_RE.test(filename)) return false;
+  const match = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/i.exec(
+    dataUrl.trim()
+  );
+  if (!match) return false;
+
+  const mime = match[1].toLowerCase();
+  const ext = IMAGE_MIME_EXT[mime];
+  if (!ext) return false;
+
+  const buffer = Buffer.from(match[2], 'base64');
+  if (buffer.length === 0 || buffer.length > 3 * 1024 * 1024) return false;
+  if (!matchesImageMagicBytes(buffer, ext)) return false;
+
+  const resolvedUploadsDir = path.resolve(uploadsDir);
+  const targetPath = path.resolve(resolvedUploadsDir, filename);
+  if (!targetPath.startsWith(resolvedUploadsDir + path.sep)) return false;
+
+  if (!overwrite && fs.existsSync(targetPath)) return false;
+  fs.writeFileSync(targetPath, buffer);
+  return true;
+}
+
+// Export local SQLite records for full Cloud Firestore backup (Full Admin only)
+adminRouter.get('/cloud/export', requireAdmin, (_req, res) => {
+  const userRows = db
+    .prepare(
+      `SELECT id, name, email, phone, password_hash, default_payment_method,
+              vip_level, credit_score, balance, account_status, firebase_uid, created_at
+       FROM users
+       ORDER BY created_at DESC`
+    )
+    .all() as Array<{
+    id: string;
+    name: string;
+    email: string;
+    phone: string;
+    password_hash: string;
+    default_payment_method: string;
+    vip_level: string;
+    credit_score: number;
+    balance: number;
+    account_status: string;
+    firebase_uid: string | null;
+    created_at: string;
+  }>;
+
+  const phoneUsers = userRows.map((u) => ({
+    userId: u.id,
+    name: u.name,
+    email: u.email ?? '',
+    phone: u.phone,
+    passwordHash: u.password_hash,
+    defaultPaymentMethod: ALLOWED_PAYMENT_METHODS.has(u.default_payment_method)
+      ? u.default_payment_method
+      : 'UPI (Google Pay)',
+    vipLevel: /^VIP [1-5]$/.test(u.vip_level ?? '') ? u.vip_level : 'VIP 1',
+    creditScore: typeof u.credit_score === 'number' ? u.credit_score : 100,
+    balance: typeof u.balance === 'number' ? Math.round(u.balance * 100) / 100 : 0,
+    accountStatus: u.account_status === 'frozen' ? ('frozen' as const) : ('active' as const),
+    firebaseUid: u.firebase_uid ?? '',
+    createdAt: u.created_at,
+  }));
+
+  const addrRows = db
+    .prepare(
+      `SELECT a.id, a.user_id, a.delivery_id, a.label, a.recipient_name, a.street,
+              a.city, a.postal_code, a.phone, a.is_default, a.created_at,
+              u.firebase_uid
+       FROM addresses a
+       INNER JOIN users u ON u.id = a.user_id
+       ORDER BY a.created_at DESC`
+    )
+    .all() as Array<{
+    id: string;
+    user_id: string;
+    delivery_id: string;
+    label: string;
+    recipient_name: string;
+    street: string;
+    city: string;
+    postal_code: string;
+    phone: string;
+    is_default: number;
+    created_at: string;
+    firebase_uid: string | null;
+  }>;
+
+  const addresses = addrRows.map((a) => ({
+    id: a.id,
+    ownerId: a.firebase_uid || a.user_id,
+    userId: a.user_id,
+    deliveryId: a.delivery_id || undefined,
+    label: a.label,
+    recipientName: a.recipient_name,
+    street: a.street,
+    city: a.city,
+    postalCode: a.postal_code,
+    phone: a.phone ?? '',
+    isDefault: Boolean(a.is_default),
+    createdAt: a.created_at,
+  }));
+
+  const historyRows = db
+    .prepare(
+      `SELECT co.id, co.user_id, co.package_id, co.package_title, co.commission_percent,
+              co.subtotal, co.commission_earned, co.item_count, co.created_at,
+              u.firebase_uid
+       FROM commission_orders co
+       INNER JOIN users u ON u.id = co.user_id
+       ORDER BY co.created_at DESC
+       LIMIT 200`
+    )
+    .all() as Array<{
+    id: string;
+    user_id: string;
+    package_id: string;
+    package_title: string;
+    commission_percent: number;
+    subtotal: number;
+    commission_earned: number;
+    item_count: number;
+    created_at: string;
+    firebase_uid: string | null;
+  }>;
+
+  const commissionHistory = historyRows.map((h) => {
+    const items = db
+      .prepare(
+        `SELECT product_id, product_code, product_title, unit_price, quantity
+         FROM commission_order_items WHERE commission_order_id = ?`
+      )
+      .all(h.id) as Array<{
+      product_id: string;
+      product_code: string;
+      product_title: string;
+      unit_price: number;
+      quantity: number;
+    }>;
+    return {
+      ownerId: h.firebase_uid || h.user_id,
+      userId: h.user_id,
+      entry: {
+        id: h.id,
+        packageId: h.package_id,
+        packageTitle: h.package_title,
+        commissionPercent: h.commission_percent,
+        subtotal: h.subtotal,
+        commissionEarned: h.commission_earned,
+        itemCount: h.item_count,
+        createdAt: h.created_at,
+        items: items.map((item) => {
+          const product = getProductFromDb(item.product_id);
+          return {
+            productId: item.product_id,
+            code: item.product_code,
+            title: item.product_title,
+            unitPrice: item.unit_price,
+            quantity: item.quantity,
+            image: product?.image,
+            svgKey: product?.svgKey,
+          };
+        }),
+      },
+    };
+  });
+
+  const withdrawalRows = db
+    .prepare(
+      `SELECT wr.id, wr.user_id, wr.bank_name, wr.account_holder_name, wr.account_number,
+              wr.ifsc_code, wr.status, wr.admin_note, wr.created_at, wr.updated_at,
+              u.name AS user_name, u.email AS user_email, u.phone AS user_phone
+       FROM withdrawal_requests wr
+       LEFT JOIN users u ON u.id = wr.user_id
+       ORDER BY wr.created_at DESC
+       LIMIT 200`
+    )
+    .all() as Array<{
+    id: string;
+    user_id: string;
+    bank_name: string;
+    account_holder_name: string;
+    account_number: string;
+    ifsc_code: string;
+    status: string;
+    admin_note: string;
+    created_at: string;
+    updated_at: string;
+    user_name: string | null;
+    user_email: string | null;
+    user_phone: string | null;
+  }>;
+
+  const withdrawalRequests = withdrawalRows.map((r) => ({
+    id: r.id,
+    userId: r.user_id,
+    userName: r.user_name ?? '',
+    userEmail: r.user_email ?? '',
+    userPhone: r.user_phone && !r.user_phone.startsWith('fb:') ? r.user_phone : '',
+    bankName: r.bank_name,
+    accountHolderName: r.account_holder_name,
+    accountNumber: r.account_number,
+    ifscCode: r.ifsc_code,
+    status: r.status === 'approved' || r.status === 'rejected' ? r.status : 'pending',
+    adminNote: r.admin_note ?? '',
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  }));
+
+  const codeRow = db
+    .prepare("SELECT value FROM admin_settings WHERE key = 'withdrawal_code_hash'")
+    .get() as { value: string } | undefined;
+
+  const branding = getCompanyBranding();
+  const products = listAllProductsFromDb();
+
+  const referencedFiles = new Set<string>();
+  if (branding.logoUrl.startsWith('/uploads/')) {
+    referencedFiles.add(branding.logoUrl.slice('/uploads/'.length));
+  }
+  for (const prod of products) {
+    if (prod.image && prod.image.startsWith('/uploads/')) {
+      referencedFiles.add(prod.image.slice('/uploads/'.length));
+    }
+  }
+
+  const uploadedMedia: Array<{
+    mediaId: string;
+    filename: string;
+    contentType: string;
+    dataUrl: string;
+  }> = [];
+  for (const filename of referencedFiles) {
+    const asset = readUploadedMediaAsset(filename);
+    if (asset) {
+      uploadedMedia.push(asset);
+    }
+  }
+
+  res.json({
+    phoneUsers,
+    addresses,
+    commissionHistory,
+    products,
+    withdrawalRequests,
+    withdrawalCodeHash: codeRow?.value ?? '',
+    branding,
+    uploadedMedia,
+  });
+});
+
 // Restore permanent Cloud Firestore records into active server SQLite cache (Full Admin only)
 adminRouter.post('/cloud/restore', requireAdmin, (req, res) => {
   const cloudUsers = Array.isArray(req.body?.users) ? req.body.users : [];
+  const cloudPhoneUsers = Array.isArray(req.body?.phoneUsers) ? req.body.phoneUsers : [];
   const cloudAddresses = Array.isArray(req.body?.addresses) ? req.body.addresses : [];
   const cloudProducts = Array.isArray(req.body?.products) ? req.body.products : [];
   const cloudPhotos = Array.isArray(req.body?.trackingPhotos) ? req.body.trackingPhotos : [];
   const cloudHistory = Array.isArray(req.body?.commissionHistory)
     ? req.body.commissionHistory
     : [];
+  const cloudWithdrawals = Array.isArray(req.body?.withdrawalRequests)
+    ? req.body.withdrawalRequests
+    : [];
+  const cloudWithdrawalCodeHash = cleanText(req.body?.withdrawalCodeHash, 300);
+  const cloudBranding = req.body?.branding as
+    | { companyName?: unknown; logoUrl?: unknown; logoDataUrl?: unknown }
+    | undefined;
+  const cloudMedia = Array.isArray(req.body?.uploadedMedia) ? req.body.uploadedMedia : [];
 
   const firebaseUidToLocalUserId = new Map<string, string>();
+  const knownLocalUserIds = new Set<string>();
   let restoredUsers = 0;
   let restoredAddresses = 0;
   let restoredProducts = 0;
   let restoredPhotos = 0;
+  let restoredWithdrawals = 0;
+  let restoredMedia = 0;
+  let restoredBranding = false;
 
+  // 1. Restore uploaded media files first so logo & product image paths resolve immediately
+  for (const m of cloudMedia) {
+    const filename = cleanText(m?.filename, 128);
+    const dataUrl = typeof m?.dataUrl === 'string' ? m.dataUrl : '';
+    if (!filename || !dataUrl) continue;
+    if (restoreUploadedMediaAsset(filename, dataUrl, false)) {
+      restoredMedia += 1;
+    }
+  }
+
+  // 2. Restore company branding if present in cloud and local is still unset/default
+  if (cloudBranding && typeof cloudBranding.companyName === 'string') {
+    const cloudName = cleanText(cloudBranding.companyName, 80);
+    const cloudLogo = cleanText(cloudBranding.logoUrl, 500);
+    const cloudLogoDataUrl =
+      typeof cloudBranding.logoDataUrl === 'string' ? cloudBranding.logoDataUrl.trim() : '';
+
+    if (cloudLogo.startsWith('/uploads/') && cloudLogoDataUrl) {
+      const logoFilename = cloudLogo.slice('/uploads/'.length);
+      restoreUploadedMediaAsset(logoFilename, cloudLogoDataUrl, false);
+    }
+
+    const currentNameRow = db
+      .prepare("SELECT value FROM admin_settings WHERE key = 'company_name'")
+      .get() as { value: string } | undefined;
+    const currentLogoRow = db
+      .prepare("SELECT value FROM admin_settings WHERE key = 'company_logo_url'")
+      .get() as { value: string } | undefined;
+
+    const shouldRestoreName = !currentNameRow?.value && cloudName.length >= 2;
+    const shouldRestoreLogo =
+      !currentLogoRow?.value && Boolean(cloudLogo) && isSafeImagePath(cloudLogo);
+
+    if (shouldRestoreName) {
+      upsertAdminSetting('company_name', cloudName);
+      restoredBranding = true;
+    }
+    if (shouldRestoreLogo) {
+      upsertAdminSetting('company_logo_url', cloudLogo);
+      restoredBranding = true;
+    }
+  }
+
+  // 3. Restore withdrawal code hash if unset locally
+  if (cloudWithdrawalCodeHash && /^[a-f0-9]{32}:[a-f0-9]{128}$/i.test(cloudWithdrawalCodeHash)) {
+    const existingCode = db
+      .prepare("SELECT value FROM admin_settings WHERE key = 'withdrawal_code_hash'")
+      .get() as { value: string } | undefined;
+    if (!existingCode?.value) {
+      upsertAdminSetting('withdrawal_code_hash', cloudWithdrawalCodeHash);
+    }
+  }
+
+  // 4. Restore phone/password users first (preserving real scrypt password hashes!)
+  for (const pu of cloudPhoneUsers) {
+    const userId = cleanText(pu?.userId, 64);
+    const name = cleanText(pu?.name, 80) || 'KalaKart Member';
+    const email = cleanText(pu?.email, 120).toLowerCase();
+    const rawPhone = cleanText(pu?.phone, 160);
+    const passwordHash = cleanText(pu?.passwordHash, 300);
+    const firebaseUid = cleanText(pu?.firebaseUid, 128) || null;
+    if (!userId || !rawPhone || !passwordHash || !/^[a-f0-9]{32}:[a-f0-9]{128}$/i.test(passwordHash)) {
+      continue;
+    }
+
+    const defaultPaymentMethod = ALLOWED_PAYMENT_METHODS.has(pu?.defaultPaymentMethod)
+      ? pu.defaultPaymentMethod
+      : 'UPI (Google Pay)';
+    const vipLevel =
+      typeof pu?.vipLevel === 'string' && /^VIP [1-5]$/.test(pu.vipLevel) ? pu.vipLevel : 'VIP 1';
+    const creditScore =
+      typeof pu?.creditScore === 'number' && Number.isFinite(pu.creditScore)
+        ? Math.max(0, Math.min(100, Math.round(pu.creditScore)))
+        : 100;
+    const rawBalance =
+      typeof pu?.balance === 'number' && Number.isFinite(pu.balance)
+        ? Math.round(pu.balance * 100) / 100
+        : 0;
+    const balance = Math.max(-10000000, Math.min(10000000, rawBalance));
+    const accountStatus = pu?.accountStatus === 'frozen' ? 'frozen' : 'active';
+    const createdAt = cleanText(pu?.createdAt, 40) || new Date().toISOString();
+
+    const existingById = db
+      .prepare('SELECT id, firebase_uid FROM users WHERE id = ?')
+      .get(userId) as { id: string; firebase_uid: string | null } | undefined;
+    if (existingById) {
+      knownLocalUserIds.add(existingById.id);
+      if (firebaseUid) {
+        firebaseUidToLocalUserId.set(firebaseUid, existingById.id);
+      } else if (existingById.firebase_uid) {
+        firebaseUidToLocalUserId.set(existingById.firebase_uid, existingById.id);
+      }
+      continue;
+    }
+
+    const existingByPhone = db
+      .prepare('SELECT id FROM users WHERE phone = ?')
+      .get(rawPhone) as { id: string } | undefined;
+    if (existingByPhone) {
+      knownLocalUserIds.add(existingByPhone.id);
+      if (firebaseUid) {
+        firebaseUidToLocalUserId.set(firebaseUid, existingByPhone.id);
+      }
+      continue;
+    }
+
+    if (firebaseUid) {
+      const existingByUid = db
+        .prepare('SELECT id FROM users WHERE firebase_uid = ?')
+        .get(firebaseUid) as { id: string } | undefined;
+      if (existingByUid) {
+        knownLocalUserIds.add(existingByUid.id);
+        firebaseUidToLocalUserId.set(firebaseUid, existingByUid.id);
+        continue;
+      }
+    }
+
+    const safeUserId = /^[a-zA-Z0-9_-]{8,64}$/.test(userId) ? userId : crypto.randomUUID();
+    db.prepare(
+      `INSERT INTO users (
+        id, name, email, phone, password_hash, default_payment_method,
+        vip_level, credit_score, balance, account_status, firebase_uid, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      safeUserId,
+      name,
+      email,
+      rawPhone,
+      passwordHash,
+      defaultPaymentMethod,
+      vipLevel,
+      creditScore,
+      balance,
+      accountStatus,
+      firebaseUid,
+      createdAt
+    );
+
+    knownLocalUserIds.add(safeUserId);
+    if (firebaseUid) {
+      firebaseUidToLocalUserId.set(firebaseUid, safeUserId);
+    }
+    restoredUsers += 1;
+  }
+
+  // 5. Restore Google/Firebase users (backward-compatible)
   for (const u of cloudUsers) {
     const firebaseUid = cleanText(u?.uid, 128);
     if (!firebaseUid) continue;
@@ -1935,6 +2356,7 @@ adminRouter.post('/cloud/restore', requireAdmin, (req, res) => {
 
     if (existingByUid) {
       firebaseUidToLocalUserId.set(firebaseUid, existingByUid.id);
+      knownLocalUserIds.add(existingByUid.id);
       continue;
     }
 
@@ -1950,6 +2372,7 @@ adminRouter.post('/cloud/restore', requireAdmin, (req, res) => {
         existingByPhone.id
       );
       firebaseUidToLocalUserId.set(firebaseUid, existingByPhone.id);
+      knownLocalUserIds.add(existingByPhone.id);
       continue;
     }
 
@@ -1986,12 +2409,28 @@ adminRouter.post('/cloud/restore', requireAdmin, (req, res) => {
     );
 
     firebaseUidToLocalUserId.set(firebaseUid, localUserId);
+    knownLocalUserIds.add(localUserId);
     restoredUsers += 1;
   }
 
+  function resolveLocalUserId(ownerId: string): string | undefined {
+    const mapped = firebaseUidToLocalUserId.get(ownerId);
+    if (mapped) return mapped;
+    if (knownLocalUserIds.has(ownerId)) return ownerId;
+    const found = db.prepare('SELECT id FROM users WHERE id = ?').get(ownerId) as
+      | { id: string }
+      | undefined;
+    if (found) {
+      knownLocalUserIds.add(found.id);
+      return found.id;
+    }
+    return undefined;
+  }
+
+  // 6. Restore addresses (supports both Firebase UID and phone-user IDs)
   for (const addr of cloudAddresses) {
     const ownerUid = cleanText(addr?.ownerId, 128);
-    const localUserId = firebaseUidToLocalUserId.get(ownerUid);
+    const localUserId = resolveLocalUserId(ownerUid);
     const addrId = cleanText(addr?.id, 64);
     if (!localUserId || !addrId) continue;
 
@@ -2029,6 +2468,7 @@ adminRouter.post('/cloud/restore', requireAdmin, (req, res) => {
     restoredAddresses += 1;
   }
 
+  // 7. Restore products
   for (const p of cloudProducts) {
     const prodId = cleanText(p?.id, 80);
     const code = cleanText(p?.code, 40);
@@ -2089,15 +2529,12 @@ adminRouter.post('/cloud/restore', requireAdmin, (req, res) => {
     restoredProducts += 1;
   }
 
+  // 8. Restore tracking route map photos
   for (const tp of cloudPhotos) {
     const id = cleanText(tp?.id, 64);
     const addressId = cleanText(tp?.addressId, 64);
     const rawUserId = cleanText(tp?.userId, 128);
-    const localUserId =
-      firebaseUidToLocalUserId.get(rawUserId) ??
-      (db.prepare('SELECT id FROM users WHERE id = ?').get(rawUserId)
-        ? rawUserId
-        : undefined);
+    const localUserId = resolveLocalUserId(rawUserId);
     if (!id || !addressId || !localUserId) continue;
     const addrExists = db.prepare('SELECT id FROM addresses WHERE id = ?').get(addressId);
     if (!addrExists) continue;
@@ -2160,10 +2597,11 @@ adminRouter.post('/cloud/restore', requireAdmin, (req, res) => {
     }
   }
 
+  // 9. Restore confirmed order history
   let restoredHistory = 0;
   for (const h of cloudHistory) {
     const ownerUid = cleanText(h?.ownerId, 128);
-    const localUserId = firebaseUidToLocalUserId.get(ownerUid);
+    const localUserId = resolveLocalUserId(ownerUid);
     const historyId = cleanText(h?.orderNumber || h?.id, 80);
     if (!localUserId || !historyId) continue;
 
@@ -2222,12 +2660,358 @@ adminRouter.post('/cloud/restore', requireAdmin, (req, res) => {
     restoredHistory += 1;
   }
 
+  // 10. Restore withdrawal requests
+  for (const w of cloudWithdrawals) {
+    const id = cleanText(w?.id, 64);
+    const rawUserId = cleanText(w?.userId, 128);
+    const localUserId = resolveLocalUserId(rawUserId);
+    if (!id || !localUserId) continue;
+
+    const exists = db.prepare('SELECT id FROM withdrawal_requests WHERE id = ?').get(id);
+    if (exists) continue;
+
+    const bankName = cleanText(w?.bankName, 120);
+    const accountHolderName = cleanText(w?.accountHolderName, 120);
+    const accountNumber = cleanText(w?.accountNumber, 64);
+    const ifscCode = cleanText(w?.ifscCode, 32);
+    if (!bankName || !accountHolderName || !accountNumber || !ifscCode) continue;
+
+    const status =
+      w?.status === 'approved' || w?.status === 'rejected' ? w.status : 'pending';
+    const adminNote = cleanText(w?.adminNote, 240);
+    const createdAt = cleanText(w?.createdAt, 40) || new Date().toISOString();
+    const updatedAt = cleanText(w?.updatedAt, 40) || createdAt;
+
+    db.prepare(
+      `INSERT INTO withdrawal_requests (
+        id, user_id, bank_name, account_holder_name, account_number,
+        ifsc_code, status, admin_note, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      id,
+      localUserId,
+      bankName,
+      accountHolderName,
+      accountNumber,
+      ifscCode,
+      status,
+      adminNote,
+      createdAt,
+      updatedAt
+    );
+    restoredWithdrawals += 1;
+  }
+
   res.json({
     restoredUsers,
     restoredAddresses,
     restoredProducts,
     restoredPhotos,
     restoredHistory,
+    restoredWithdrawals,
+    restoredMedia,
+    restoredBranding,
   });
+});
+
+// Withdrawal Management (Full Admin only)
+function getEnvWithdrawalCode(): string {
+  return typeof process.env.WITHDRAWAL_CODE === 'string'
+    ? process.env.WITHDRAWAL_CODE.trim()
+    : '';
+}
+
+function getStoredWithdrawalCodeHash(): string | null {
+  const row = db
+    .prepare("SELECT value FROM admin_settings WHERE key = 'withdrawal_code_hash'")
+    .get() as { value: string } | undefined;
+  return row?.value ?? null;
+}
+
+adminRouter.get('/withdrawals', requireAdmin, (req: AdminRequest, res) => {
+  const statusFilter = cleanText(req.query.status, 20).toLowerCase();
+  const q = cleanText(req.query.q, 120).toLowerCase();
+
+  const rows = db
+    .prepare(
+      `SELECT
+        wr.id, wr.user_id, wr.bank_name, wr.account_holder_name, wr.account_number,
+        wr.ifsc_code, wr.status, wr.admin_note, wr.created_at, wr.updated_at,
+        u.name AS user_name, u.email AS user_email, u.phone AS user_phone, u.balance AS user_balance
+      FROM withdrawal_requests wr
+      INNER JOIN users u ON u.id = wr.user_id
+      ORDER BY wr.created_at DESC
+      LIMIT 200`
+    )
+    .all() as Array<{
+    id: string;
+    user_id: string;
+    bank_name: string;
+    account_holder_name: string;
+    account_number: string;
+    ifsc_code: string;
+    status: string;
+    admin_note: string;
+    created_at: string;
+    updated_at: string;
+    user_name: string;
+    user_email: string;
+    user_phone: string;
+    user_balance: number;
+  }>;
+
+  const filtered = rows
+    .filter((r) => {
+      if (
+        (statusFilter === 'pending' ||
+          statusFilter === 'approved' ||
+          statusFilter === 'rejected') &&
+        r.status !== statusFilter
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      const visiblePhone = r.user_phone.startsWith('fb:') ? '' : r.user_phone;
+      return (
+        r.id.toLowerCase().includes(q) ||
+        r.user_name.toLowerCase().includes(q) ||
+        (r.user_email ?? '').toLowerCase().includes(q) ||
+        visiblePhone.toLowerCase().includes(q) ||
+        r.bank_name.toLowerCase().includes(q) ||
+        r.account_holder_name.toLowerCase().includes(q) ||
+        r.account_number.toLowerCase().includes(q) ||
+        r.ifsc_code.toLowerCase().includes(q)
+      );
+    })
+    .map((r) => ({
+      id: r.id,
+      userId: r.user_id,
+      userName: r.user_name,
+      userEmail: r.user_email ?? '',
+      userPhone: r.user_phone.startsWith('fb:') ? '' : r.user_phone,
+      userBalance: typeof r.user_balance === 'number' ? r.user_balance : 0,
+      bankName: r.bank_name,
+      accountHolderName: r.account_holder_name,
+      accountNumber: r.account_number,
+      ifscCode: r.ifsc_code,
+      status: r.status === 'approved' || r.status === 'rejected' ? r.status : 'pending',
+      adminNote: r.admin_note ?? '',
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+
+  const envCode = getEnvWithdrawalCode();
+  const storedHash = getStoredWithdrawalCodeHash();
+
+  res.json({
+    codeConfig: {
+      configured: Boolean(envCode || storedHash),
+      usesEnvCode: Boolean(envCode),
+    },
+    requests: filtered,
+  });
+});
+
+adminRouter.put('/withdrawals/code', requireAdmin, (req: AdminRequest, res) => {
+  const envCode = getEnvWithdrawalCode();
+  const clearCode = Boolean(req.body?.clearCode);
+  const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+
+  if (envCode) {
+    res.status(400).json({
+      error: 'Withdrawal code is managed via WITHDRAWAL_CODE environment variable.',
+    });
+    return;
+  }
+
+  if (clearCode) {
+    db.prepare("DELETE FROM admin_settings WHERE key = 'withdrawal_code_hash'").run();
+  } else {
+    if (rawCode.length < 4 || rawCode.length > 64) {
+      res.status(400).json({ error: 'Withdrawal code must be between 4 and 64 characters.' });
+      return;
+    }
+    upsertAdminSetting('withdrawal_code_hash', hashPassword(rawCode));
+  }
+
+  const storedHash = getStoredWithdrawalCodeHash();
+  res.json({
+    codeConfig: {
+      configured: Boolean(storedHash),
+      usesEnvCode: false,
+    },
+  });
+});
+
+adminRouter.patch('/withdrawals/:id', requireAdmin, (req: AdminRequest, res) => {
+  const requestId = cleanText(req.params.id, 64);
+  const statusRaw = cleanText(req.body?.status, 20).toLowerCase();
+  const adminNote = cleanText(req.body?.adminNote, 240);
+
+  if (statusRaw !== 'pending' && statusRaw !== 'approved' && statusRaw !== 'rejected') {
+    res.status(400).json({ error: 'Status must be pending, approved, or rejected.' });
+    return;
+  }
+
+  const existing = db
+    .prepare(
+      `SELECT id, user_id, bank_name, account_number, status
+       FROM withdrawal_requests WHERE id = ?`
+    )
+    .get(requestId) as
+    | { id: string; user_id: string; bank_name: string; account_number: string; status: string }
+    | undefined;
+
+  if (!existing) {
+    res.status(404).json({ error: 'Withdrawal request not found.' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  db.prepare(
+    `UPDATE withdrawal_requests
+     SET status = ?, admin_note = ?, updated_at = ?
+     WHERE id = ?`
+  ).run(statusRaw, adminNote, now, requestId);
+
+  if (statusRaw !== existing.status && (statusRaw === 'approved' || statusRaw === 'rejected')) {
+    const last4 = existing.account_number.slice(-4);
+    const title =
+      statusRaw === 'approved'
+        ? 'Withdrawal Request Approved'
+        : 'Withdrawal Request Rejected';
+    const baseMsg =
+      statusRaw === 'approved'
+        ? `Your withdrawal request ${existing.id} for ${existing.bank_name} (••••${last4}) has been approved by the financial department.`
+        : `Your withdrawal request ${existing.id} for ${existing.bank_name} (••••${last4}) was declined.`;
+    const fullMsg = adminNote ? `${baseMsg} Note: ${adminNote}` : baseMsg;
+    db.prepare(
+      `INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
+       VALUES (?, ?, ?, ?, 0, ?)`
+    ).run(crypto.randomUUID(), existing.user_id, title, fullMsg, now);
+  }
+
+  const updated = db
+    .prepare(
+      `SELECT
+        wr.id, wr.user_id, wr.bank_name, wr.account_holder_name, wr.account_number,
+        wr.ifsc_code, wr.status, wr.admin_note, wr.created_at, wr.updated_at,
+        u.name AS user_name, u.email AS user_email, u.phone AS user_phone, u.balance AS user_balance
+      FROM withdrawal_requests wr
+      INNER JOIN users u ON u.id = wr.user_id
+      WHERE wr.id = ?`
+    )
+    .get(requestId) as {
+    id: string;
+    user_id: string;
+    bank_name: string;
+    account_holder_name: string;
+    account_number: string;
+    ifsc_code: string;
+    status: string;
+    admin_note: string;
+    created_at: string;
+    updated_at: string;
+    user_name: string;
+    user_email: string;
+    user_phone: string;
+    user_balance: number;
+  };
+
+  res.json({
+    request: {
+      id: updated.id,
+      userId: updated.user_id,
+      userName: updated.user_name,
+      userEmail: updated.user_email ?? '',
+      userPhone: updated.user_phone.startsWith('fb:') ? '' : updated.user_phone,
+      userBalance: typeof updated.user_balance === 'number' ? updated.user_balance : 0,
+      bankName: updated.bank_name,
+      accountHolderName: updated.account_holder_name,
+      accountNumber: updated.account_number,
+      ifscCode: updated.ifsc_code,
+      status:
+        updated.status === 'approved' || updated.status === 'rejected'
+          ? updated.status
+          : 'pending',
+      adminNote: updated.admin_note ?? '',
+      createdAt: updated.created_at,
+      updatedAt: updated.updated_at,
+    },
+  });
+});
+
+// Full-Admin-only Company Branding (name & logo)
+adminRouter.get('/branding', requireAdmin, (_req: AdminRequest, res) => {
+  res.json({ branding: getCompanyBranding() });
+});
+
+adminRouter.post(
+  '/branding/upload-logo',
+  requireAdmin,
+  express.json({ limit: '5mb' }),
+  (req: AdminRequest, res) => {
+    const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl.trim() : '';
+    const match = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/i.exec(
+      dataUrl
+    );
+    if (!match) {
+      res.status(400).json({
+        error: 'Please upload a valid PNG, JPG, WebP, or GIF logo image file.',
+      });
+      return;
+    }
+
+    const mime = match[1].toLowerCase();
+    const ext = IMAGE_MIME_EXT[mime];
+    if (!ext) {
+      res.status(400).json({ error: 'Unsupported image file format.' });
+      return;
+    }
+
+    const buffer = Buffer.from(match[2], 'base64');
+    if (buffer.length === 0 || buffer.length > 3 * 1024 * 1024) {
+      res.status(400).json({ error: 'Logo file must be under 3 MB.' });
+      return;
+    }
+
+    if (!matchesImageMagicBytes(buffer, ext)) {
+      res.status(400).json({ error: 'Uploaded file does not match a valid image header.' });
+      return;
+    }
+
+    const safeFilename = `logo-${crypto.randomUUID()}.${ext}`;
+    const resolvedUploadsDir = path.resolve(uploadsDir);
+    const targetPath = path.resolve(resolvedUploadsDir, safeFilename);
+    if (!targetPath.startsWith(resolvedUploadsDir + path.sep)) {
+      res.status(400).json({ error: 'Invalid upload path.' });
+      return;
+    }
+
+    fs.writeFileSync(targetPath, buffer);
+    res.status(201).json({ logoUrl: `/uploads/${safeFilename}` });
+  }
+);
+
+adminRouter.put('/branding', requireAdmin, (req: AdminRequest, res) => {
+  const companyName = cleanText(req.body?.companyName, 80);
+  const logoUrl = cleanText(req.body?.logoUrl, 500);
+
+  if (companyName.length < 2) {
+    res.status(400).json({ error: 'Company name must be at least 2 characters.' });
+    return;
+  }
+
+  if (logoUrl && !isSafeImagePath(logoUrl)) {
+    res.status(400).json({
+      error: 'Logo URL must be an uploaded image or a valid http(s) image link.',
+    });
+    return;
+  }
+
+  upsertAdminSetting('company_name', companyName);
+  upsertAdminSetting('company_logo_url', logoUrl);
+
+  res.json({ branding: getCompanyBranding() });
 });
 

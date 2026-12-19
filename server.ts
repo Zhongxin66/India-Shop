@@ -8,10 +8,12 @@ import {
   requireAuth,
   requireTokenUser,
   signAuthToken,
+  verifyFixedSecret,
   verifyPassword,
 } from './server/auth.ts';
 import {
   adminRouter,
+  getCompanyBranding,
   getProductFromDb,
   listAllProductsFromDb,
 } from './server/adminRoutes.ts';
@@ -22,7 +24,7 @@ import {
   verifyFirebaseIdToken,
 } from './server/firebaseAdmin.ts';
 import { generateTrackingRouteMapSvg } from './server/trackingMap.ts';
-import { CATEGORIES, calculateShipping } from './src/shared/catalog.ts';
+import { CATEGORIES } from './src/shared/catalog.ts';
 import { normalizeIndianPhone } from './src/shared/phone.ts';
 import { getCommissionPackage } from './src/shared/commission.ts';
 
@@ -59,6 +61,8 @@ const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use('/api/admin/products/upload-image', express.json({ limit: '5mb' }));
+app.use('/api/admin/branding/upload-logo', express.json({ limit: '5mb' }));
+app.use('/api/admin/cloud/restore', express.json({ limit: '15mb' }));
 app.use(express.json({ limit: '256kb' }));
 app.use(
   '/uploads',
@@ -106,6 +110,11 @@ app.get('/api/health', (_req, res) => {
   } catch {
     res.status(500).json({ ok: false, database: 'error' });
   }
+});
+
+// Public Company Branding
+app.get('/api/branding', (_req, res) => {
+  res.json({ branding: getCompanyBranding() });
 });
 
 // Public Catalog
@@ -195,17 +204,6 @@ app.post('/api/auth/register', (req, res) => {
     }
     throw err;
   }
-
-  db.prepare(
-    `INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
-     VALUES (?, ?, ?, ?, 0, ?)`
-  ).run(
-    crypto.randomUUID(),
-    userId,
-    'Welcome to KalaKart',
-    'Your account is ready. Explore handcrafted treasures directly from Indian artisan guilds.',
-    now
-  );
 
   const token = signAuthToken(userId, normalizedPhone);
   res.status(201).json({
@@ -425,19 +423,6 @@ app.post('/api/auth/firebase', async (req, res) => {
       resolvedCreatedAt
     );
 
-    db.prepare(
-      `INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
-       VALUES (?, ?, ?, ?, 0, ?)`
-    ).run(
-      crypto.randomUUID(),
-      candidateUserId,
-      cloudProfile ? 'Account Restored from Cloud' : 'Welcome to KalaKart',
-      cloudProfile
-        ? 'Your Firebase-backed profile has been restored automatically.'
-        : 'Your Firebase-connected account is ready. Explore handcrafted treasures from Indian artisan guilds.',
-      now
-    );
-
     const token = signAuthToken(candidateUserId, phoneToStore);
     res.status(cloudProfile ? 200 : 201).json({
       token,
@@ -610,7 +595,7 @@ app.get('/api/auth/commission-history', requireAuth, (req: AuthedRequest, res) =
   res.json({ history: mapCommissionOrderRows(req.authUser!.id) });
 });
 
-// Claim selected package commission (30%, 60%, or 70%) into user balance and record history
+// Claim selected package commission (40%, 50%, or 70%) into user balance and record history
 app.post('/api/auth/claim-commission', requireAuth, (req: AuthedRequest, res) => {
   const userId = req.authUser!.id;
   const rawPackageId = req.body?.packageId;
@@ -710,6 +695,8 @@ app.post('/api/auth/claim-commission', requireAuth, (req: AuthedRequest, res) =>
       item.quantity
     );
   }
+
+  db.prepare('DELETE FROM cart_items WHERE user_id = ?').run(userId);
 
   const notificationTitle = `${selectedPackage.percent}% Commission Credited (${selectedPackage.title})`;
   const notificationMessage = `₹${commissionEarned.toLocaleString('en-IN')} was added to your KalaKart balance.`;
@@ -1168,8 +1155,8 @@ app.post('/api/orders', requireAuth, (req: AuthedRequest, res) => {
     return;
   }
 
-  const shipping = calculateShipping(subtotal);
-  const total = subtotal + shipping;
+  const shipping = 0;
+  const total = subtotal;
   const orderNumber = `KK-${crypto.randomInt(10000, 99999)}`;
   const requestedAddressId = cleanText(req.body?.addressId, 64);
   const addressRows = db
@@ -1542,12 +1529,22 @@ app.get('/api/tracking/lookup', requireAuth, (req: AuthedRequest, res) => {
   });
 });
 
-// Notifications
+// Notifications (only completed orders, deposit payments, and withdrawal payments)
+function isAllowedNotificationTitle(title: string): boolean {
+  const t = title.trim();
+  return (
+    /^Order .+ Confirmed$/i.test(t) ||
+    /Commission Credited/i.test(t) ||
+    /^Deposit Payment Received/i.test(t) ||
+    /^Withdrawal Request (Submitted|Approved|Rejected)$/i.test(t)
+  );
+}
+
 app.get('/api/notifications', requireAuth, (req: AuthedRequest, res) => {
   const rows = db
     .prepare(
       `SELECT id, title, message, is_read, created_at
-       FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 20`
+       FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 50`
     )
     .all(req.authUser!.id) as Array<{
     id: string;
@@ -1558,19 +1555,170 @@ app.get('/api/notifications', requireAuth, (req: AuthedRequest, res) => {
   }>;
 
   res.json({
-    notifications: rows.map((r) => ({
-      id: r.id,
-      title: r.title,
-      message: r.message,
-      isRead: Boolean(r.is_read),
-      createdAt: r.created_at,
-    })),
+    notifications: rows
+      .filter((r) => isAllowedNotificationTitle(r.title))
+      .slice(0, 20)
+      .map((r) => ({
+        id: r.id,
+        title: r.title,
+        message: r.message,
+        isRead: Boolean(r.is_read),
+        createdAt: r.created_at,
+      })),
   });
 });
 
 app.post('/api/notifications/read-all', requireAuth, (req: AuthedRequest, res) => {
   db.prepare('UPDATE notifications SET is_read = 1 WHERE user_id = ?').run(req.authUser!.id);
   res.json({ ok: true });
+});
+
+// Withdrawals
+const IFSC_PATTERN = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+
+function maskAccountNumber(accountNumber: string): string {
+  const digits = accountNumber.replace(/\D/g, '');
+  if (digits.length <= 4) return '••••';
+  return `${'•'.repeat(Math.min(8, Math.max(4, digits.length - 4)))}${digits.slice(-4)}`;
+}
+
+function getEnvWithdrawalCode(): string {
+  return typeof process.env.WITHDRAWAL_CODE === 'string'
+    ? process.env.WITHDRAWAL_CODE.trim()
+    : '';
+}
+
+function getStoredWithdrawalCodeHash(): string | null {
+  const row = db
+    .prepare("SELECT value FROM admin_settings WHERE key = 'withdrawal_code_hash'")
+    .get() as { value: string } | undefined;
+  return row?.value ?? null;
+}
+
+app.get('/api/withdrawals/my', requireAuth, (req: AuthedRequest, res) => {
+  const rows = db
+    .prepare(
+      `SELECT id, bank_name, account_holder_name, account_number, ifsc_code, status, admin_note, created_at, updated_at
+       FROM withdrawal_requests
+       WHERE user_id = ?
+       ORDER BY created_at DESC
+       LIMIT 30`
+    )
+    .all(req.authUser!.id) as Array<{
+    id: string;
+    bank_name: string;
+    account_holder_name: string;
+    account_number: string;
+    ifsc_code: string;
+    status: string;
+    admin_note: string;
+    created_at: string;
+    updated_at: string;
+  }>;
+
+  res.json({
+    requests: rows.map((r) => ({
+      id: r.id,
+      bankName: r.bank_name,
+      accountHolderName: r.account_holder_name,
+      accountNumberMasked: maskAccountNumber(r.account_number),
+      ifscCode: r.ifsc_code,
+      status: r.status === 'approved' || r.status === 'rejected' ? r.status : 'pending',
+      adminNote: r.admin_note ?? '',
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    })),
+  });
+});
+
+app.post('/api/withdrawals', requireAuth, (req: AuthedRequest, res) => {
+  const userId = req.authUser!.id;
+  const bankName = cleanText(req.body?.bankName, 100);
+  const accountHolderName = cleanText(req.body?.accountHolderName, 100);
+  const rawAccountNumber = typeof req.body?.accountNumber === 'string' ? req.body.accountNumber : '';
+  const accountNumber = rawAccountNumber.replace(/[\s-]/g, '').slice(0, 32);
+  const ifscCode = cleanText(req.body?.ifscCode, 16).toUpperCase();
+  const withdrawalCode =
+    typeof req.body?.withdrawalCode === 'string' ? req.body.withdrawalCode.trim() : '';
+
+  if (bankName.length < 2) {
+    res.status(400).json({ error: 'Please enter a valid bank name.' });
+    return;
+  }
+  if (accountHolderName.length < 2) {
+    res.status(400).json({ error: 'Please enter the account holder name.' });
+    return;
+  }
+  if (!/^\d{6,24}$/.test(accountNumber)) {
+    res.status(400).json({ error: 'Please enter a valid account number (6 to 24 digits).' });
+    return;
+  }
+  if (!IFSC_PATTERN.test(ifscCode)) {
+    res.status(400).json({ error: 'Please enter a valid 11-character IFSC code (e.g., SBIN0001234).' });
+    return;
+  }
+  if (!withdrawalCode || withdrawalCode.length > 64) {
+    res.status(400).json({ error: 'Withdrawal code is required to submit a withdrawal request.' });
+    return;
+  }
+
+  const envCode = getEnvWithdrawalCode();
+  const storedHash = getStoredWithdrawalCodeHash();
+  if (!envCode && !storedHash) {
+    res.status(403).json({
+      error: 'Withdrawal code is not available yet. Please contact customer service to obtain your withdrawal code.',
+    });
+    return;
+  }
+
+  const isCodeValid = envCode
+    ? verifyFixedSecret(withdrawalCode, envCode)
+    : storedHash
+      ? verifyPassword(withdrawalCode, storedHash)
+      : false;
+
+  if (!isCodeValid) {
+    res.status(403).json({
+      error: 'Invalid withdrawal code. Please check your withdrawal code and try again.',
+    });
+    return;
+  }
+
+  const requestId = `WD-${crypto.randomInt(100000, 999999)}${crypto.randomInt(10, 99)}`;
+  const now = new Date().toISOString();
+
+  db.prepare(
+    `INSERT INTO withdrawal_requests (
+      id, user_id, bank_name, account_holder_name, account_number, ifsc_code, status, admin_note, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, 'pending', '', ?, ?)`
+  ).run(requestId, userId, bankName, accountHolderName, accountNumber, ifscCode, now, now);
+
+  db.prepare(
+    `INSERT INTO notifications (id, user_id, title, message, is_read, created_at)
+     VALUES (?, ?, ?, ?, 0, ?)`
+  ).run(
+    crypto.randomUUID(),
+    userId,
+    'Withdrawal Request Submitted',
+    `Request ${requestId} for ${bankName} (${maskAccountNumber(accountNumber)}) is pending review by the financial department.`,
+    now
+  );
+
+  res.status(201).json({
+    message:
+      'your request for payment withdrawal successfully, Please wait for financial department approved and process to your account',
+    request: {
+      id: requestId,
+      bankName,
+      accountHolderName,
+      accountNumberMasked: maskAccountNumber(accountNumber),
+      ifscCode,
+      status: 'pending',
+      adminNote: '',
+      createdAt: now,
+      updatedAt: now,
+    },
+  });
 });
 
 async function startServer() {

@@ -109,6 +109,7 @@ export type ProfileSubView =
   | 'edit-profile'
   | 'orders'
   | 'addresses'
+  | 'withdrawal'
   | 'tracking-delivery'
   | 'about';
 
@@ -178,3 +179,43 @@ export interface AdminCartOrderUserRecord {
   history: ConfirmedOrderRecord[];
 }
 
+export type WithdrawalStatus = 'pending' | 'approved' | 'rejected';
+
+export interface WithdrawalRequestRecord {
+  id: string;
+  bankName: string;
+  accountHolderName: string;
+  accountNumberMasked: string;
+  ifscCode: string;
+  status: WithdrawalStatus;
+  adminNote: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WithdrawalCodeConfig {
+  configured: boolean;
+  usesEnvCode: boolean;
+}
+
+export interface AdminWithdrawalRequestRecord {
+  id: string;
+  userId: string;
+  userName: string;
+  userEmail: string;
+  userPhone: string;
+  userBalance: number;
+  bankName: string;
+  accountHolderName: string;
+  accountNumber: string;
+  ifscCode: string;
+  status: WithdrawalStatus;
+  adminNote: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CompanyBranding {
+  companyName: string;
+  logoUrl: string;
+}

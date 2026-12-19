@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import {
+  Building2,
   Camera,
   Check,
   Cloud,
   Download,
   Edit3,
+  Landmark,
   Lock,
   LogOut,
   Mail,
@@ -21,16 +23,28 @@ import {
   X,
 } from 'lucide-react';
 import { api, setAdminToken } from '../lib/api';
+import { useBranding } from '../lib/branding';
 import {
+  adminGetWithdrawalCodeHashFromFirestore,
   adminListCloudProducts,
   adminListCloudUsers,
+  adminListPhoneUsersFromFirestore,
   adminListTrackingPhotosFromFirestore,
+  adminListUploadedMediaFromFirestore,
   adminListUserAddresses,
   adminListUserCommissionHistory,
+  adminListWithdrawalRequestsFromFirestore,
+  adminSaveBrandingToFirestore,
   adminSaveCommissionHistoryInFirestore,
+  adminSavePhoneUserToFirestore,
   adminSaveTrackingPhotoToFirestore,
+  adminSaveUploadedMediaToFirestore,
+  adminSaveWithdrawalCodeHashToFirestore,
+  adminSaveWithdrawalRequestToFirestore,
   adminSyncProductToFirestore,
   adminUpdateCloudUserProfile,
+  fetchPublicBrandingFromFirestore,
+  syncAddressToFirestore,
 } from '../lib/firestoreSync';
 import { CATEGORIES, PRODUCTS, type CategoryId, type Product } from '../shared/catalog';
 import { COMMISSION_PACKAGES, type CommissionPackageId } from '../shared/commission';
@@ -40,15 +54,25 @@ import type {
   AdminCartOrderUserRecord,
   AdminRole,
   AdminUserRecord,
+  AdminWithdrawalRequestRecord,
   StaffAccessConfig,
   TrackingPointPhoto,
+  WithdrawalCodeConfig,
+  WithdrawalStatus,
 } from '../types';
-import { ProductMedia } from './ArtisanalArtwork';
+import { KalaKartLotusLogo, ProductMedia } from './ArtisanalArtwork';
 import { useFirebase } from './FirebaseProvider';
 
 const ADMIN_GOOGLE_EMAIL = 'longliza199@gmail.com';
 
-type AdminTab = 'users' | 'products' | 'addresses' | 'cart-orders' | 'staff';
+type AdminTab =
+  | 'users'
+  | 'products'
+  | 'addresses'
+  | 'cart-orders'
+  | 'withdrawals'
+  | 'branding'
+  | 'staff';
 
 const VIP_LEVELS = ['VIP 1', 'VIP 2', 'VIP 3', 'VIP 4', 'VIP 5'];
 const CHECKPOINT_STAGES = [
@@ -161,6 +185,7 @@ export function AdminView({
   onCurrentUserMayHaveChanged,
   onBackToStore,
 }: AdminViewProps) {
+  const { branding, broadcastBrandingUpdate } = useBranding();
   const [statusLoading, setStatusLoading] = useState(!hasAdminSession);
   const [initialized, setInitialized] = useState(true);
   const [usesEnvPasscode, setUsesEnvPasscode] = useState(false);
@@ -195,6 +220,27 @@ export function AdminView({
   const [newStaffPasscode, setNewStaffPasscode] = useState('');
   const [staffAllowSensitiveDraft, setStaffAllowSensitiveDraft] = useState(true);
   const [savingStaffConfig, setSavingStaffConfig] = useState(false);
+
+  // Withdrawals state (Full Admin only)
+  const [withdrawalCodeConfig, setWithdrawalCodeConfig] = useState<WithdrawalCodeConfig>({
+    configured: false,
+    usesEnvCode: false,
+  });
+  const [withdrawalRequests, setWithdrawalRequests] = useState<AdminWithdrawalRequestRecord[]>([]);
+  const [withdrawalsLoading, setWithdrawalsLoading] = useState(false);
+  const [withdrawalSearch, setWithdrawalSearch] = useState('');
+  const [withdrawalStatusFilter, setWithdrawalStatusFilter] = useState<'all' | WithdrawalStatus>('all');
+  const [newWithdrawalCode, setNewWithdrawalCode] = useState('');
+  const [savingWithdrawalCode, setSavingWithdrawalCode] = useState(false);
+  const [updatingWithdrawalId, setUpdatingWithdrawalId] = useState<string | null>(null);
+
+  // Company Branding state (Full Admin only)
+  const [brandingLoading, setBrandingLoading] = useState(false);
+  const [brandNameDraft, setBrandNameDraft] = useState(branding.companyName);
+  const [brandLogoDraft, setBrandLogoDraft] = useState(branding.logoUrl);
+  const [brandLogoDataUrlDraft, setBrandLogoDataUrlDraft] = useState<string>('');
+  const [uploadingBrandLogo, setUploadingBrandLogo] = useState(false);
+  const [savingBranding, setSavingBranding] = useState(false);
 
   // User Management state
   const [userSearch, setUserSearch] = useState('');
@@ -422,18 +468,39 @@ export function AdminView({
       setNotice(null);
     }
     try {
-      const [cloudUsers, cloudProducts, cloudPhotos] = await Promise.all([
+      const [
+        cloudUsers,
+        cloudPhoneUsers,
+        cloudProducts,
+        cloudPhotos,
+        cloudWithdrawals,
+        cloudWithdrawalCodeHash,
+        cloudBranding,
+        cloudMedia,
+      ] = await Promise.all([
         adminListCloudUsers(),
+        adminListPhoneUsersFromFirestore().catch(() => []),
         adminListCloudProducts(),
         adminListTrackingPhotosFromFirestore(),
+        adminListWithdrawalRequestsFromFirestore().catch(() => []),
+        adminGetWithdrawalCodeHashFromFirestore().catch(() => ''),
+        fetchPublicBrandingFromFirestore().catch(() => null),
+        adminListUploadedMediaFromFirestore().catch(() => []),
       ]);
+
+      const ownerIdsToFetch = new Set<string>();
+      for (const u of cloudUsers) ownerIdsToFetch.add(u.uid);
+      for (const pu of cloudPhoneUsers) {
+        ownerIdsToFetch.add(pu.firebaseUid || pu.userId);
+      }
+      const uniqueOwnerIds = Array.from(ownerIdsToFetch);
 
       const [addressBatches, historyBatches] = await Promise.all([
         Promise.all(
-          cloudUsers.map((u) => adminListUserAddresses(u.uid).catch(() => []))
+          uniqueOwnerIds.map((uid) => adminListUserAddresses(uid).catch(() => []))
         ),
         Promise.all(
-          cloudUsers.map((u) => adminListUserCommissionHistory(u.uid).catch(() => []))
+          uniqueOwnerIds.map((uid) => adminListUserCommissionHistory(uid).catch(() => []))
         ),
       ]);
       const cloudAddresses = addressBatches.flat();
@@ -441,31 +508,104 @@ export function AdminView({
 
       const restoreRes = await api.adminRestoreCloud({
         users: cloudUsers,
+        phoneUsers: cloudPhoneUsers,
         addresses: cloudAddresses,
         products: cloudProducts,
         trackingPhotos: cloudPhotos,
         commissionHistory: cloudHistory,
+        withdrawalRequests: cloudWithdrawals,
+        withdrawalCodeHash: cloudWithdrawalCodeHash || undefined,
+        branding: cloudBranding || undefined,
+        uploadedMedia: cloudMedia,
       });
 
-      const [localUsersRes, localProductsRes, localPhotosRes] = await Promise.all([
-        api.adminGetUsers(''),
-        api.adminGetProducts(),
+      const [exportData, localPhotosRes] = await Promise.all([
+        api.adminExportCloud(),
         api.adminGetTrackingPhotos(),
       ]);
 
+      // Push local phone/password users (with scrypt hashes) up to Firestore
+      for (const pu of exportData.phoneUsers) {
+        await adminSavePhoneUserToFirestore(pu).catch(() => {});
+      }
+
+      // Push any local addresses missing in Firestore
+      const cloudAddrIds = new Set(cloudAddresses.map((a) => a.id));
+      for (const localAddr of exportData.addresses) {
+        if (!cloudAddrIds.has(localAddr.id)) {
+          await syncAddressToFirestore(localAddr.ownerId, localAddr).catch(() => {});
+        }
+      }
+
+      // Push any local confirmed order history missing in Firestore
+      const cloudHistIds = new Set(cloudHistory.map((h) => h.orderNumber || h.id));
+      for (const localHist of exportData.commissionHistory) {
+        if (!cloudHistIds.has(localHist.entry.id)) {
+          await adminSaveCommissionHistoryInFirestore(
+            localHist.ownerId,
+            localHist.entry
+          ).catch(() => {});
+        }
+      }
+
+      // Push custom or missing products up to Firestore
       const cloudProductCodes = new Set(cloudProducts.map((p) => p.code.toUpperCase()));
       const staticProductCodes = new Set(PRODUCTS.map((p) => p.code.toUpperCase()));
-      for (const localProd of localProductsRes.products) {
+      for (const localProd of exportData.products) {
         const upperCode = localProd.code.toUpperCase();
         if (!staticProductCodes.has(upperCode) && !cloudProductCodes.has(upperCode)) {
           await adminSyncProductToFirestore(localProd).catch(() => {});
         }
       }
 
+      // Push any local uploaded product/logo media files missing in Firestore
+      const cloudMediaIds = new Set(cloudMedia.map((m) => m.mediaId));
+      const mediaByFilename = new Map(exportData.uploadedMedia.map((m) => [m.filename, m]));
+      for (const asset of exportData.uploadedMedia) {
+        if (!cloudMediaIds.has(asset.mediaId)) {
+          await adminSaveUploadedMediaToFirestore(asset).catch(() => {});
+        }
+      }
+
+      // Push local branding up to Firestore if customized locally and missing/outdated in cloud
+      const localBranding = exportData.branding;
+      const localHasCustomBranding =
+        localBranding.companyName !== 'KalaKart' || Boolean(localBranding.logoUrl);
+      if (
+        localHasCustomBranding &&
+        (!cloudBranding ||
+          cloudBranding.companyName !== localBranding.companyName ||
+          cloudBranding.logoUrl !== localBranding.logoUrl ||
+          (localBranding.logoUrl.startsWith('/uploads/') && !cloudBranding.logoDataUrl))
+      ) {
+        const logoFilename = localBranding.logoUrl.startsWith('/uploads/')
+          ? localBranding.logoUrl.slice('/uploads/'.length)
+          : '';
+        const logoDataUrl = logoFilename
+          ? mediaByFilename.get(logoFilename)?.dataUrl
+          : undefined;
+        await adminSaveBrandingToFirestore({
+          companyName: localBranding.companyName,
+          logoUrl: localBranding.logoUrl,
+          logoDataUrl,
+        }).catch(() => {});
+      }
+
+      // Push withdrawal requests up to Firestore
+      for (const wr of exportData.withdrawalRequests) {
+        await adminSaveWithdrawalRequestToFirestore(wr).catch(() => {});
+      }
+
+      // Push withdrawal code hash up to Firestore if set locally
+      if (exportData.withdrawalCodeHash && exportData.withdrawalCodeHash !== cloudWithdrawalCodeHash) {
+        await adminSaveWithdrawalCodeHashToFirestore(exportData.withdrawalCodeHash).catch(() => {});
+      }
+
+      // Push missing tracking route maps
       const localUserFirebaseUidMap = new Map(
-        localUsersRes.users
+        exportData.phoneUsers
           .filter((u) => u.firebaseUid)
-          .map((u) => [u.id, u.firebaseUid as string])
+          .map((u) => [u.userId, u.firebaseUid as string])
       );
       const cloudPhotoIds = new Set(cloudPhotos.map((tp) => tp.id));
       for (const localPhoto of localPhotosRes.photos) {
@@ -482,19 +622,32 @@ export function AdminView({
         loadProducts(),
         loadAddressesAndPhotos(addressSearch, addressSearchBy),
         loadCartOrders(cartOrderSearch, cartOrderSearchBy),
+        loadWithdrawals(withdrawalSearch, withdrawalStatusFilter),
         onCatalogUpdated(),
       ]);
+
+      if (restoreRes.restoredBranding) {
+        const refreshedBrand = await api.getBranding().catch(() => null);
+        if (refreshedBrand?.branding) {
+          broadcastBrandingUpdate(refreshedBrand.branding);
+          setBrandNameDraft(refreshedBrand.branding.companyName);
+          setBrandLogoDraft(refreshedBrand.branding.logoUrl);
+        }
+      }
 
       const totalRestored =
         restoreRes.restoredUsers +
         restoreRes.restoredAddresses +
         restoreRes.restoredProducts +
         restoreRes.restoredPhotos +
-        (restoreRes.restoredHistory ?? 0);
+        (restoreRes.restoredHistory ?? 0) +
+        (restoreRes.restoredWithdrawals ?? 0) +
+        (restoreRes.restoredMedia ?? 0) +
+        (restoreRes.restoredBranding ? 1 : 0);
       const summaryText =
         totalRestored > 0
-          ? `Restored ${restoreRes.restoredUsers} users, ${restoreRes.restoredAddresses} addresses, ${restoreRes.restoredProducts} products, ${restoreRes.restoredPhotos} route maps, and ${restoreRes.restoredHistory ?? 0} order history entries from Cloud Firestore.`
-          : `Cloud synced (${cloudUsers.length} users, ${cloudProducts.length} products, ${cloudPhotos.length} route maps).`;
+          ? `Restored ${restoreRes.restoredUsers} users, ${restoreRes.restoredAddresses} addresses, ${restoreRes.restoredProducts} products, ${restoreRes.restoredMedia ?? 0} photos, ${restoreRes.restoredWithdrawals ?? 0} withdrawals, and ${restoreRes.restoredHistory ?? 0} orders from Cloud Firestore.`
+          : `Cloud synced (${exportData.phoneUsers.length} users, ${exportData.products.length} products, ${exportData.uploadedMedia.length} photos, ${exportData.withdrawalRequests.length} withdrawals).`;
       setCloudSummary(summaryText);
       if (!quiet || totalRestored > 0) {
         setNotice(summaryText);
@@ -717,6 +870,204 @@ export function AdminView({
     void syncWithFirebaseCloud(true);
   }, [hasAdminSession, adminRole, isCloudAdminConnected, cloudSyncedOnce]);
 
+  async function loadWithdrawals(q = withdrawalSearch, status = withdrawalStatusFilter) {
+    setWithdrawalsLoading(true);
+    try {
+      const data = await api.adminGetWithdrawals(q, status);
+      setWithdrawalCodeConfig(data.codeConfig);
+      setWithdrawalRequests(data.requests);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to load withdrawal requests.');
+    } finally {
+      setWithdrawalsLoading(false);
+    }
+  }
+
+  async function handleSaveWithdrawalCode(e: React.FormEvent) {
+    e.preventDefault();
+    setNotice(null);
+    setErrorBanner(null);
+    const trimmed = newWithdrawalCode.trim();
+    if (trimmed.length < 4 || trimmed.length > 64) {
+      setErrorBanner('Withdrawal code must be between 4 and 64 characters.');
+      return;
+    }
+    setSavingWithdrawalCode(true);
+    try {
+      const res = await api.adminUpdateWithdrawalCode({ code: trimmed });
+      setWithdrawalCodeConfig(res.codeConfig);
+      setNewWithdrawalCode('');
+      if (isCloudAdminConnected) {
+        const exp = await api.adminExportCloud().catch(() => null);
+        if (exp?.withdrawalCodeHash) {
+          await adminSaveWithdrawalCodeHashToFirestore(exp.withdrawalCodeHash).catch(() => {});
+        }
+      }
+      setNotice('Withdrawal code updated securely.');
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to update withdrawal code.');
+    } finally {
+      setSavingWithdrawalCode(false);
+    }
+  }
+
+  async function handleClearWithdrawalCode() {
+    setNotice(null);
+    setErrorBanner(null);
+    setSavingWithdrawalCode(true);
+    try {
+      const res = await api.adminUpdateWithdrawalCode({ clearCode: true });
+      setWithdrawalCodeConfig(res.codeConfig);
+      setNewWithdrawalCode('');
+      if (isCloudAdminConnected) {
+        await adminSaveWithdrawalCodeHashToFirestore('').catch(() => {});
+      }
+      setNotice('Withdrawal code disabled. Users cannot submit withdrawals until a new code is set.');
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to clear withdrawal code.');
+    } finally {
+      setSavingWithdrawalCode(false);
+    }
+  }
+
+  async function handleUpdateWithdrawalStatus(id: string, status: WithdrawalStatus) {
+    setNotice(null);
+    setErrorBanner(null);
+    setUpdatingWithdrawalId(id);
+    try {
+      const res = await api.adminUpdateWithdrawalStatus(id, { status });
+      setWithdrawalRequests((prev) =>
+        prev.map((item) => (item.id === id ? res.request : item))
+      );
+      if (isCloudAdminConnected) {
+        await adminSaveWithdrawalRequestToFirestore({
+          id: res.request.id,
+          userId: res.request.userId,
+          userName: res.request.userName,
+          userEmail: res.request.userEmail,
+          userPhone: res.request.userPhone,
+          bankName: res.request.bankName,
+          accountHolderName: res.request.accountHolderName,
+          accountNumber: res.request.accountNumber,
+          ifscCode: res.request.ifscCode,
+          status: res.request.status,
+          adminNote: res.request.adminNote,
+          createdAt: res.request.createdAt,
+        }).catch(() => {});
+      }
+      setNotice(`Withdrawal request ${id} marked as ${status}.`);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to update withdrawal status.');
+    } finally {
+      setUpdatingWithdrawalId(null);
+    }
+  }
+
+  async function loadBrandingSettings() {
+    setBrandingLoading(true);
+    try {
+      const res = await api.adminGetBranding();
+      setBrandNameDraft(res.branding.companyName);
+      setBrandLogoDraft(res.branding.logoUrl);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to load company branding.');
+    } finally {
+      setBrandingLoading(false);
+    }
+  }
+
+  async function handleBrandLogoUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!/^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.type)) {
+      setErrorBanner('Please select a PNG, JPG, WebP, or GIF logo image.');
+      return;
+    }
+    if (file.size > 3 * 1024 * 1024) {
+      setErrorBanner('Logo file must be under 3 MB.');
+      return;
+    }
+
+    setErrorBanner(null);
+    setNotice(null);
+    setUploadingBrandLogo(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') {
+            resolve(reader.result);
+          } else {
+            reject(new Error('Could not read logo image file.'));
+          }
+        };
+        reader.onerror = () => reject(new Error('Could not read logo image file.'));
+        reader.readAsDataURL(file);
+      });
+      const res = await api.adminUploadBrandLogo({ filename: file.name, dataUrl });
+      setBrandLogoDraft(res.logoUrl);
+      setBrandLogoDataUrlDraft(dataUrl);
+      if (isCloudAdminConnected && res.logoUrl.startsWith('/uploads/')) {
+        const uploadedFilename = res.logoUrl.slice('/uploads/'.length);
+        const mediaId = uploadedFilename.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+        await adminSaveUploadedMediaToFirestore({
+          mediaId,
+          filename: uploadedFilename,
+          contentType: (file.type || 'image/png') as 'image/png' | 'image/jpeg' | 'image/jpg' | 'image/webp' | 'image/gif',
+          dataUrl,
+        }).catch(() => {});
+      }
+      setNotice('Logo uploaded. Click Save Company Branding to apply it across the app.');
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to upload company logo.');
+    } finally {
+      setUploadingBrandLogo(false);
+    }
+  }
+
+  async function handleSaveBranding(e: React.FormEvent) {
+    e.preventDefault();
+    setNotice(null);
+    setErrorBanner(null);
+    const trimmedName = brandNameDraft.trim();
+    const trimmedLogo = brandLogoDraft.trim();
+
+    if (trimmedName.length < 2) {
+      setErrorBanner('Company name must be at least 2 characters.');
+      return;
+    }
+
+    setSavingBranding(true);
+    try {
+      const res = await api.adminUpdateBranding({
+        companyName: trimmedName,
+        logoUrl: trimmedLogo,
+      });
+      setBrandNameDraft(res.branding.companyName);
+      setBrandLogoDraft(res.branding.logoUrl);
+      broadcastBrandingUpdate(res.branding);
+      if (isCloudAdminConnected) {
+        let logoDataUrl = brandLogoDataUrlDraft || undefined;
+        if (!logoDataUrl && res.branding.logoUrl.startsWith('/uploads/')) {
+          const exp = await api.adminExportCloud().catch(() => null);
+          const fn = res.branding.logoUrl.slice('/uploads/'.length);
+          logoDataUrl = exp?.uploadedMedia.find((m) => m.filename === fn)?.dataUrl;
+        }
+        await adminSaveBrandingToFirestore({
+          companyName: res.branding.companyName,
+          logoUrl: res.branding.logoUrl,
+          logoDataUrl: res.branding.logoUrl ? logoDataUrl : undefined,
+        }).catch(() => {});
+      }
+      setNotice('Company name and logo saved and updated across the storefront.');
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to save company branding.');
+    } finally {
+      setSavingBranding(false);
+    }
+  }
+
   useEffect(() => {
     if (!hasAdminSession) return;
     if (adminRole === 'staff' && activeTab !== 'users') {
@@ -731,6 +1082,10 @@ export function AdminView({
       loadAddressesAndPhotos(addressSearch, addressSearchBy);
     } else if (activeTab === 'cart-orders') {
       loadCartOrders(cartOrderSearch, cartOrderSearchBy);
+    } else if (activeTab === 'withdrawals') {
+      loadWithdrawals(withdrawalSearch, withdrawalStatusFilter);
+    } else if (activeTab === 'branding') {
+      loadBrandingSettings();
     } else if (activeTab === 'staff') {
       loadStaffConfig();
     }
@@ -862,8 +1217,15 @@ export function AdminView({
       }));
       broadcastAccountSync(res.user.id, res.user.accountStatus);
       await onCurrentUserMayHaveChanged();
-      if (isCloudAdminConnected && res.user.firebaseUid) {
-        await adminUpdateCloudUserProfile(res.user.firebaseUid, res.user).catch(() => {});
+      if (isCloudAdminConnected) {
+        if (res.user.firebaseUid) {
+          await adminUpdateCloudUserProfile(res.user.firebaseUid, res.user).catch(() => {});
+        }
+        const exp = await api.adminExportCloud().catch(() => null);
+        const match = exp?.phoneUsers.find((pu) => pu.userId === res.user.id);
+        if (match) {
+          await adminSavePhoneUserToFirestore(match).catch(() => {});
+        }
       }
       setNotice(`Updated user ${res.user.name}.`);
     } catch (err) {
@@ -956,6 +1318,16 @@ export function AdminView({
         dataUrl,
       });
       setProductForm((prev) => ({ ...prev, image: res.imageUrl }));
+      if (isCloudAdminConnected && res.imageUrl.startsWith('/uploads/')) {
+        const uploadedFilename = res.imageUrl.slice('/uploads/'.length);
+        const mediaId = uploadedFilename.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+        await adminSaveUploadedMediaToFirestore({
+          mediaId,
+          filename: uploadedFilename,
+          contentType: (file.type || 'image/jpeg') as 'image/png' | 'image/jpeg' | 'image/jpg' | 'image/webp' | 'image/gif',
+          dataUrl,
+        }).catch(() => {});
+      }
       setNotice('Image uploaded and ready to save.');
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Could not upload image.');
@@ -1179,13 +1551,15 @@ export function AdminView({
       {/* Top Admin Header */}
       <div className="bg-[#2C1B19] text-white rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#6B1A1E] border border-[#E6A82E]/40 flex items-center justify-center shrink-0">
-            <Shield className="w-5 h-5 text-[#F3D8A4]" />
+          <div className="w-10 h-10 rounded-xl bg-[#6B1A1E] border border-[#E6A82E]/40 flex items-center justify-center shrink-0 overflow-hidden p-1">
+            <KalaKartLotusLogo className="w-full h-full" />
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-lg font-semibold leading-tight">
-                {adminRole === 'staff' ? 'KalaKart Staff Console' : 'KalaKart Admin'}
+                {adminRole === 'staff'
+                  ? `${branding.companyName} Staff Console`
+                  : `${branding.companyName} Admin`}
               </h1>
               <span
                 className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold ${
@@ -1239,8 +1613,8 @@ export function AdminView({
               <p className="text-[11px] sm:text-xs text-[#76615A]">
                 {isCloudAdminConnected
                   ? cloudSummary ??
-                    'Permanent users, addresses, products, and tracking maps sync automatically across server restarts.'
-                  : `Connect ${ADMIN_GOOGLE_EMAIL} to restore and permanently back up users, products, and maps in Cloud Firestore.`}
+                    'Users, phone logins, orders, products, uploaded photos, company branding, and withdrawals sync permanently across republishes.'
+                  : `Connect ${ADMIN_GOOGLE_EMAIL} to permanently save & restore users, phone logins, photos, branding, and withdrawals in Cloud Firestore.`}
               </p>
             </div>
           </div>
@@ -1339,6 +1713,40 @@ export function AdminView({
             >
               <ShoppingCart className="w-4 h-4" />
               <span>Cart Order</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('withdrawals');
+                setNotice(null);
+                setErrorBanner(null);
+              }}
+              className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
+                activeTab === 'withdrawals'
+                  ? 'bg-[#6B1A1E] text-white shadow-xs'
+                  : 'text-[#5A423B] hover:text-[#1F1614]'
+              }`}
+            >
+              <Landmark className="w-4 h-4" />
+              <span>Withdrawals</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('branding');
+                setNotice(null);
+                setErrorBanner(null);
+              }}
+              className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
+                activeTab === 'branding'
+                  ? 'bg-[#6B1A1E] text-white shadow-xs'
+                  : 'text-[#5A423B] hover:text-[#1F1614]'
+              }`}
+            >
+              <Building2 className="w-4 h-4" />
+              <span>Branding</span>
             </button>
 
             <button
@@ -3040,7 +3448,360 @@ export function AdminView({
         </div>
       )}
 
-      {/* TAB 5: STAFF ACCESS SETTINGS (FULL ADMIN ONLY) */}
+      {/* TAB 5: WITHDRAWALS MANAGEMENT (FULL ADMIN ONLY) */}
+      {adminRole === 'admin' && activeTab === 'withdrawals' && (
+        <div className="space-y-5">
+          {/* Withdrawal Code Control Card */}
+          <div className="max-w-2xl bg-white rounded-2xl border border-[#E7DACB] p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#EFE4D6] pb-3.5">
+              <div>
+                <h2 className="text-base font-bold text-[#1F1614]">
+                  Customer Withdrawal Code
+                </h2>
+                <p className="text-xs text-[#76615A] mt-0.5">
+                  Users must enter this code in Profile → Withdrawal before submitting a payout request. Stored securely hashed on the server.
+                </p>
+              </div>
+              <span
+                className={`px-3 py-1 rounded-lg text-xs font-semibold shrink-0 self-start ${
+                  withdrawalCodeConfig.configured
+                    ? 'bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0]'
+                    : 'bg-[#FDF2F2] text-[#8A1C1C] border border-[#F2C6C6]'
+                }`}
+              >
+                {withdrawalCodeConfig.configured ? 'Code Active' : 'No Code Set'}
+              </span>
+            </div>
+
+            {withdrawalCodeConfig.usesEnvCode ? (
+              <div className="rounded-xl bg-[#FAF4EC] border border-[#E7DACB] p-3.5 text-xs text-[#5A423B]">
+                Withdrawal code is currently managed by the{' '}
+                <span className="font-mono font-semibold">WITHDRAWAL_CODE</span>{' '}
+                environment variable on the server.
+              </div>
+            ) : (
+              <form onSubmit={handleSaveWithdrawalCode} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#5A423B] mb-1.5">
+                    {withdrawalCodeConfig.configured
+                      ? 'New Withdrawal Code (replaces current code)'
+                      : 'Set Withdrawal Code (4–64 characters)'}
+                  </label>
+                  <input
+                    type="password"
+                    minLength={4}
+                    maxLength={64}
+                    value={newWithdrawalCode}
+                    onChange={(e) => setNewWithdrawalCode(e.target.value)}
+                    placeholder="Enter withdrawal code to give to approved users"
+                    className="w-full min-h-[44px] px-4 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="submit"
+                    disabled={savingWithdrawalCode || newWithdrawalCode.trim().length < 4}
+                    className="min-h-[44px] px-5 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] disabled:opacity-60 text-white text-xs sm:text-sm font-semibold transition-colors"
+                  >
+                    {savingWithdrawalCode ? 'Saving...' : 'Save Withdrawal Code'}
+                  </button>
+                  {withdrawalCodeConfig.configured && (
+                    <button
+                      type="button"
+                      disabled={savingWithdrawalCode}
+                      onClick={() => void handleClearWithdrawalCode()}
+                      className="min-h-[44px] px-4 rounded-xl border border-[#F2C6C6] bg-[#FDF2F2] hover:bg-[#FBE4E4] text-xs font-semibold text-[#8A1C1C]"
+                    >
+                      Disable Withdrawals
+                    </button>
+                  )}
+                </div>
+              </form>
+            )}
+          </div>
+
+          {/* Withdrawal Requests List */}
+          <div className="bg-white rounded-2xl border border-[#E7DACB] overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-[#EFE4D6] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-[#1F1614]">
+                  Withdrawal Requests ({withdrawalRequests.length})
+                </h2>
+                <p className="text-xs text-[#76615A]">
+                  Review bank account details and approve or reject submitted requests.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-[#76615A] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={withdrawalSearch}
+                    onChange={(e) => setWithdrawalSearch(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        void loadWithdrawals(withdrawalSearch, withdrawalStatusFilter);
+                      }
+                    }}
+                    placeholder="Search name, bank, IFSC..."
+                    className="min-h-[40px] pl-9 pr-3 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-xs sm:text-sm"
+                  />
+                </div>
+                <select
+                  value={withdrawalStatusFilter}
+                  onChange={(e) => {
+                    const next = e.target.value as 'all' | WithdrawalStatus;
+                    setWithdrawalStatusFilter(next);
+                    void loadWithdrawals(withdrawalSearch, next);
+                  }}
+                  className="min-h-[40px] px-3 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-xs sm:text-sm font-medium text-[#5A423B]"
+                >
+                  <option value="all">All Status</option>
+                  <option value="pending">Pending</option>
+                  <option value="approved">Approved</option>
+                  <option value="rejected">Rejected</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={withdrawalsLoading}
+                  onClick={() => void loadWithdrawals(withdrawalSearch, withdrawalStatusFilter)}
+                  className="min-h-[40px] px-3.5 rounded-xl border border-[#DFD0C0] hover:bg-[#FAF4EC] text-xs font-semibold text-[#6B1A1E] inline-flex items-center gap-1.5"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${withdrawalsLoading ? 'animate-spin' : ''}`} />
+                  <span>Refresh</span>
+                </button>
+              </div>
+            </div>
+
+            {withdrawalsLoading && withdrawalRequests.length === 0 ? (
+              <p className="p-6 text-sm text-[#76615A]">Loading withdrawal requests...</p>
+            ) : withdrawalRequests.length === 0 ? (
+              <p className="p-6 text-sm text-[#76615A]">No withdrawal requests found.</p>
+            ) : (
+              <div className="divide-y divide-[#EFE4D6]">
+                {withdrawalRequests.map((reqItem) => {
+                  const statusClass =
+                    reqItem.status === 'approved'
+                      ? 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]'
+                      : reqItem.status === 'rejected'
+                        ? 'bg-[#FDF2F2] text-[#8A1C1C] border-[#F2C6C6]'
+                        : 'bg-[#FFFBEB] text-[#92400E] border-[#FDE68A]';
+                  return (
+                    <div key={reqItem.id} className="p-4 sm:p-5 space-y-3">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-bold text-[#1F1614]">
+                              {reqItem.userName}
+                            </span>
+                            <span className="text-xs font-semibold text-[#6B1A1E] tabular-nums">
+                              {reqItem.id}
+                            </span>
+                            <span
+                              className={`px-2.5 py-0.5 rounded-lg border text-[11px] font-semibold capitalize ${statusClass}`}
+                            >
+                              {reqItem.status}
+                            </span>
+                          </div>
+                          <p className="text-xs text-[#76615A] tabular-nums">
+                            {reqItem.userPhone ? formatIndianPhoneDisplay(reqItem.userPhone) : reqItem.userEmail || 'No contact'} · Balance: ₹{reqItem.userBalance.toLocaleString('en-IN')} · {new Date(reqItem.createdAt).toLocaleString()}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={updatingWithdrawalId === reqItem.id || reqItem.status === 'approved'}
+                            onClick={() => void handleUpdateWithdrawalStatus(reqItem.id, 'approved')}
+                            className="min-h-[36px] px-3 rounded-lg bg-[#059669] hover:bg-[#047857] disabled:opacity-45 text-white text-xs font-semibold"
+                          >
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            disabled={updatingWithdrawalId === reqItem.id || reqItem.status === 'rejected'}
+                            onClick={() => void handleUpdateWithdrawalStatus(reqItem.id, 'rejected')}
+                            className="min-h-[36px] px-3 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-45 text-white text-xs font-semibold"
+                          >
+                            Reject
+                          </button>
+                          {reqItem.status !== 'pending' && (
+                            <button
+                              type="button"
+                              disabled={updatingWithdrawalId === reqItem.id}
+                              onClick={() => void handleUpdateWithdrawalStatus(reqItem.id, 'pending')}
+                              className="min-h-[36px] px-3 rounded-lg border border-[#DFD0C0] hover:bg-[#FAF4EC] text-xs font-semibold text-[#5A423B]"
+                            >
+                              Mark Pending
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid sm:grid-cols-4 gap-2.5 text-xs bg-[#FAF4EC] rounded-xl p-3 border border-[#EFE4D6]">
+                        <div>
+                          <span className="block text-[#76615A]">Bank Name</span>
+                          <span className="font-semibold text-[#1F1614]">{reqItem.bankName}</span>
+                        </div>
+                        <div>
+                          <span className="block text-[#76615A]">Account Name</span>
+                          <span className="font-semibold text-[#1F1614]">{reqItem.accountHolderName}</span>
+                        </div>
+                        <div>
+                          <span className="block text-[#76615A]">Account Number</span>
+                          <span className="font-semibold text-[#1F1614] tabular-nums">{reqItem.accountNumber}</span>
+                        </div>
+                        <div>
+                          <span className="block text-[#76615A]">IFSC</span>
+                          <span className="font-semibold text-[#1F1614] uppercase tabular-nums">{reqItem.ifscCode}</span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 6: COMPANY BRANDING (FULL ADMIN ONLY) */}
+      {adminRole === 'admin' && activeTab === 'branding' && (
+        <div className="max-w-2xl bg-white rounded-2xl border border-[#E7DACB] p-5 sm:p-6 space-y-5">
+          <div className="border-b border-[#EFE4D6] pb-4">
+            <h2 className="text-base font-bold text-[#1F1614]">
+              Company Logo &amp; Company Name
+            </h2>
+            <p className="text-xs text-[#76615A] mt-0.5">
+              Customize the storefront header, homepage hero, footer, About page, and Admin Console branding.
+            </p>
+          </div>
+
+          {brandingLoading ? (
+            <p className="text-sm text-[#76615A] py-4">Loading company branding...</p>
+          ) : (
+            <form onSubmit={handleSaveBranding} className="space-y-5">
+              {/* Live Previews */}
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div className="rounded-2xl bg-[#6B1A1E] text-white p-4 flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-xl bg-white/10 border border-[#E6A82E]/40 flex items-center justify-center shrink-0 overflow-hidden p-1.5">
+                    <KalaKartLotusLogo
+                      className="w-full h-full"
+                      overrideLogoUrl={brandLogoDraft.trim()}
+                      overrideName={brandNameDraft.trim() || 'Company'}
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[10px] uppercase tracking-wide text-[#F3D8A4]">
+                      Dark Header Preview
+                    </p>
+                    <p className="font-display text-lg font-bold truncate">
+                      {brandNameDraft.trim() || 'KalaKart'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl bg-[#FAF4EC] border border-[#E7DACB] p-4 flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-xl bg-white border border-[#E7DACB] flex items-center justify-center shrink-0 overflow-hidden p-1.5">
+                    <KalaKartLotusLogo
+                      className="w-full h-full"
+                      overrideLogoUrl={brandLogoDraft.trim()}
+                      overrideName={brandNameDraft.trim() || 'Company'}
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[10px] uppercase tracking-wide text-[#76615A]">
+                      Light Bar Preview
+                    </p>
+                    <p className="font-display text-lg font-bold text-[#6B1A1E] truncate">
+                      {brandNameDraft.trim() || 'KalaKart'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="admin-company-name"
+                  className="block text-xs font-semibold text-[#5A423B] mb-1.5"
+                >
+                  Company Name
+                </label>
+                <input
+                  id="admin-company-name"
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={80}
+                  value={brandNameDraft}
+                  onChange={(e) => setBrandNameDraft(e.target.value)}
+                  placeholder="Enter company name (e.g., KalaKart)"
+                  className="w-full min-h-[46px] px-4 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm text-[#1F1614]"
+                />
+              </div>
+
+              <div className="space-y-3">
+                <label
+                  htmlFor="admin-company-logo-url"
+                  className="block text-xs font-semibold text-[#5A423B]"
+                >
+                  Company Logo
+                </label>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <label className="min-h-[44px] px-4 rounded-xl border border-[#6B1A1E] bg-[#6B1A1E]/10 hover:bg-[#6B1A1E]/15 text-[#6B1A1E] text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors">
+                    <Upload className="w-4 h-4" />
+                    <span>{uploadingBrandLogo ? 'Uploading...' : 'Upload Logo Image'}</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      className="hidden"
+                      disabled={uploadingBrandLogo}
+                      onChange={handleBrandLogoUpload}
+                    />
+                  </label>
+
+                  {brandLogoDraft && (
+                    <button
+                      type="button"
+                      onClick={() => setBrandLogoDraft('')}
+                      className="min-h-[44px] px-4 rounded-xl border border-[#DFD0C0] hover:bg-[#FAF4EC] text-xs font-semibold text-[#5A423B] transition-colors"
+                    >
+                      Reset to Default Logo
+                    </button>
+                  )}
+                </div>
+
+                <input
+                  id="admin-company-logo-url"
+                  type="text"
+                  maxLength={500}
+                  value={brandLogoDraft}
+                  onChange={(e) => setBrandLogoDraft(e.target.value)}
+                  placeholder="Or paste an https:// logo image URL (leave blank for default lotus logo)"
+                  className="w-full min-h-[44px] px-4 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm text-[#1F1614]"
+                />
+                <p className="text-[11px] text-[#76615A]">
+                  Supports PNG, JPG, WebP, or GIF up to 3 MB. Square or horizontal logos with transparent backgrounds look best.
+                </p>
+              </div>
+
+              <div className="pt-1 flex flex-wrap items-center gap-3">
+                <button
+                  type="submit"
+                  disabled={savingBranding || uploadingBrandLogo}
+                  className="min-h-[48px] px-6 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>{savingBranding ? 'Saving...' : 'Save Company Branding'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+
+      {/* TAB 7: STAFF ACCESS SETTINGS (FULL ADMIN ONLY) */}
       {adminRole === 'admin' && activeTab === 'staff' && (
         <div className="max-w-2xl bg-white rounded-2xl border border-[#E7DACB] p-5 sm:p-6 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#EFE4D6] pb-4">

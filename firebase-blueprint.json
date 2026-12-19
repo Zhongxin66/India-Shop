@@ -609,6 +609,237 @@
         }
       },
       "required": ["uid", "role", "createdAt"]
+    },
+    "CompanyBranding": {
+      "title": "CompanyBranding",
+      "description": "Public storefront company name and logo metadata",
+      "type": "object",
+      "properties": {
+        "companyName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "logoUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "logoDataUrl": {
+          "type": "string",
+          "maxLength": 350000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["companyName", "logoUrl", "updatedAt"]
+    },
+    "WithdrawalSettings": {
+      "title": "WithdrawalSettings",
+      "description": "Admin-only withdrawal authorization code hash",
+      "type": "object",
+      "properties": {
+        "codeHash": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["codeHash", "updatedAt"]
+    },
+    "PhoneUserCredential": {
+      "title": "PhoneUserCredential",
+      "description": "Admin-only backup of storefront phone/password accounts including scrypt password hash",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "passwordHash": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "defaultPaymentMethod": {
+          "type": "string",
+          "enum": [
+            "UPI (Google Pay)",
+            "Credit / Debit Card",
+            "NetBanking",
+            "Cash on Delivery"
+          ]
+        },
+        "vipLevel": {
+          "type": "string",
+          "enum": ["VIP 1", "VIP 2", "VIP 3", "VIP 4", "VIP 5"]
+        },
+        "creditScore": {
+          "type": "number"
+        },
+        "balance": {
+          "type": "number"
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["active", "frozen"]
+        },
+        "firebaseUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "phone",
+        "passwordHash",
+        "defaultPaymentMethod",
+        "vipLevel",
+        "creditScore",
+        "balance",
+        "accountStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WithdrawalRequestCloud": {
+      "title": "WithdrawalRequestCloud",
+      "description": "Admin-only backup of customer bank withdrawal requests",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "userName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "userEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "userPhone": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "bankName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "accountHolderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "accountNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "ifscCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "bankName",
+        "accountHolderName",
+        "accountNumber",
+        "ifscCode",
+        "status",
+        "adminNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UploadedMediaAsset": {
+      "title": "UploadedMediaAsset",
+      "description": "Compressed uploaded logo or product image backup stored for server restore",
+      "type": "object",
+      "properties": {
+        "mediaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "filename": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "contentType": {
+          "type": "string",
+          "enum": ["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"]
+        },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 750000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["mediaId", "filename", "contentType", "dataUrl", "updatedAt"]
     }
   },
   "firestore": {
@@ -647,6 +878,26 @@
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminRole" },
       "description": "Server/bootstrapped admin membership records"
+    },
+    "/settings/branding": {
+      "schema": { "$ref": "#/entities/CompanyBranding" },
+      "description": "Public storefront company name and logo configuration"
+    },
+    "/settings/withdrawal": {
+      "schema": { "$ref": "#/entities/WithdrawalSettings" },
+      "description": "Admin-only withdrawal authorization code hash"
+    },
+    "/phoneUsers/{userId}": {
+      "schema": { "$ref": "#/entities/PhoneUserCredential" },
+      "description": "Admin-only backup of phone and password registered accounts"
+    },
+    "/withdrawalRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/WithdrawalRequestCloud" },
+      "description": "Admin-only backup of bank withdrawal requests"
+    },
+    "/uploadedMedia/{mediaId}": {
+      "schema": { "$ref": "#/entities/UploadedMediaAsset" },
+      "description": "Admin-only backup of uploaded product and logo image assets"
     }
   }
 }

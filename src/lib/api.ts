@@ -6,14 +6,19 @@ import type {
   AdminCartOrderUserRecord,
   AdminRole,
   AdminUserRecord,
+  AdminWithdrawalRequestRecord,
   AppNotification,
   CartItem,
+  CompanyBranding,
   ConfirmedOrderRecord,
   Order,
   StaffAccessConfig,
   TrackingPointPhoto,
   User,
   WishlistEntry,
+  WithdrawalCodeConfig,
+  WithdrawalRequestRecord,
+  WithdrawalStatus,
 } from '../types';
 
 const AUTH_TOKEN_STORAGE_KEY = 'kalakart_auth_token';
@@ -91,6 +96,10 @@ async function apiRequest<T>(
 }
 
 export const api = {
+  getBranding() {
+    return apiRequest<{ branding: CompanyBranding }>('/api/branding');
+  },
+
   getCatalog() {
     return apiRequest<{ products: Product[] }>('/api/catalog');
   },
@@ -284,6 +293,26 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ items, packageId }),
     });
+  },
+
+  getMyWithdrawals() {
+    return apiRequest<{ requests: WithdrawalRequestRecord[] }>('/api/withdrawals/my');
+  },
+
+  submitWithdrawal(payload: {
+    bankName: string;
+    accountHolderName: string;
+    accountNumber: string;
+    ifscCode: string;
+    withdrawalCode: string;
+  }) {
+    return apiRequest<{ message: string; request: WithdrawalRequestRecord }>(
+      '/api/withdrawals',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
   },
 
   // Admin endpoints
@@ -537,12 +566,72 @@ export const api = {
     );
   },
 
+  adminExportCloud() {
+    return apiRequest<{
+      phoneUsers: Array<{
+        userId: string;
+        name: string;
+        email: string;
+        phone: string;
+        passwordHash: string;
+        defaultPaymentMethod: string;
+        vipLevel: string;
+        creditScore: number;
+        balance: number;
+        accountStatus: 'active' | 'frozen';
+        firebaseUid?: string;
+        createdAt: string;
+      }>;
+      addresses: Array<
+        Address & {
+          ownerId: string;
+          userId: string;
+          createdAt: string;
+        }
+      >;
+      commissionHistory: Array<{
+        ownerId: string;
+        userId: string;
+        entry: ConfirmedOrderRecord;
+      }>;
+      products: Product[];
+      withdrawalRequests: Array<{
+        id: string;
+        userId: string;
+        userName?: string;
+        userEmail?: string;
+        userPhone?: string;
+        bankName: string;
+        accountHolderName: string;
+        accountNumber: string;
+        ifscCode: string;
+        status: WithdrawalStatus;
+        adminNote: string;
+        createdAt: string;
+        updatedAt: string;
+      }>;
+      withdrawalCodeHash: string;
+      branding: CompanyBranding;
+      uploadedMedia: Array<{
+        mediaId: string;
+        filename: string;
+        contentType: 'image/png' | 'image/jpeg' | 'image/jpg' | 'image/webp' | 'image/gif';
+        dataUrl: string;
+      }>;
+    }>('/api/admin/cloud/export', {}, true);
+  },
+
   adminRestoreCloud(payload: {
     users: unknown[];
+    phoneUsers?: unknown[];
     addresses: unknown[];
     products: unknown[];
     trackingPhotos: unknown[];
     commissionHistory?: unknown[];
+    withdrawalRequests?: unknown[];
+    withdrawalCodeHash?: string;
+    branding?: { companyName: string; logoUrl: string; logoDataUrl?: string };
+    uploadedMedia?: unknown[];
   }) {
     return apiRequest<{
       restoredUsers: number;
@@ -550,6 +639,9 @@ export const api = {
       restoredProducts: number;
       restoredPhotos: number;
       restoredHistory?: number;
+      restoredWithdrawals?: number;
+      restoredMedia?: number;
+      restoredBranding?: boolean;
     }>(
       '/api/admin/cloud/restore',
       {
@@ -559,6 +651,66 @@ export const api = {
       true
     );
   },
+
+  adminGetWithdrawals(q = '', status: 'all' | WithdrawalStatus = 'all') {
+    const params = new URLSearchParams();
+    if (q.trim()) params.set('q', q.trim());
+    if (status !== 'all') params.set('status', status);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return apiRequest<{
+      codeConfig: WithdrawalCodeConfig;
+      requests: AdminWithdrawalRequestRecord[];
+    }>(`/api/admin/withdrawals${qs}`, {}, true);
+  },
+
+  adminUpdateWithdrawalCode(payload: { code?: string; clearCode?: boolean }) {
+    return apiRequest<{ codeConfig: WithdrawalCodeConfig }>(
+      '/api/admin/withdrawals/code',
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
+      true
+    );
+  },
+
+  adminUpdateWithdrawalStatus(
+    id: string,
+    payload: { status: WithdrawalStatus; adminNote?: string }
+  ) {
+    return apiRequest<{ request: AdminWithdrawalRequestRecord }>(
+      `/api/admin/withdrawals/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+      true
+    );
+  },
+
+  adminGetBranding() {
+    return apiRequest<{ branding: CompanyBranding }>('/api/admin/branding', {}, true);
+  },
+
+  adminUploadBrandLogo(payload: { filename: string; dataUrl: string }) {
+    return apiRequest<{ logoUrl: string }>(
+      '/api/admin/branding/upload-logo',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      true
+    );
+  },
+
+  adminUpdateBranding(payload: CompanyBranding) {
+    return apiRequest<{ branding: CompanyBranding }>(
+      '/api/admin/branding',
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
+      true
+    );
+  },
 };
-
-

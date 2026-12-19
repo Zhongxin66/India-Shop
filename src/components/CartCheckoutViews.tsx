@@ -16,12 +16,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import {
-  FREE_SHIPPING_THRESHOLD,
-  PRODUCTS,
-  calculateShipping,
-  type Product,
-} from '../shared/catalog';
+import { PRODUCTS, type Product } from '../shared/catalog';
 import {
   COMMISSION_PACKAGES,
   type CommissionPackage,
@@ -172,7 +167,7 @@ export function WishlistView({
               <button
                 type="button"
                 onClick={handleClearSearch}
-                className="text-xs font-semibold text-[#6B1A1E] hover:underline"
+                className="min-h-[38px] px-3.5 rounded-xl border border-[#DFD0C0] bg-white hover:bg-[#FAF4EC] text-xs font-semibold text-[#6B1A1E] transition-colors"
               >
                 {t.clearSearchBtn}
               </button>
@@ -247,13 +242,13 @@ export function WishlistView({
                           <button
                             type="button"
                             onClick={() => handleHeartProduct(product.id)}
-                            aria-label={loc.title}
-                            className="min-w-[46px] min-h-[46px] px-4 rounded-full border border-[#6B1A1E] bg-[#6B1A1E]/10 hover:bg-[#6B1A1E] text-[#6B1A1E] hover:text-white flex items-center justify-center gap-2 transition-colors"
+                            aria-label={`${t.saveToWishlistBtn} ${loc.title}`}
+                            className="min-h-[46px] px-4 rounded-xl border border-[#6B1A1E] bg-[#6B1A1E]/10 hover:bg-[#6B1A1E] text-[#6B1A1E] hover:text-white flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
                           >
                             <Heart
-                              className={`w-5 h-5 ${isSaved ? 'fill-current' : ''}`}
+                              className={`w-4 h-4 ${isSaved ? 'fill-current' : ''}`}
                             />
-                            <span className="text-xs font-semibold">{t.saveBtn}</span>
+                            <span className="text-xs sm:text-sm font-semibold">{t.saveToWishlistBtn}</span>
                           </button>
                         </div>
                       </div>
@@ -385,8 +380,7 @@ export function CartView({
     (sum, item) => sum + item.product.price * item.quantity,
     0
   );
-  const shipping = calculateShipping(subtotal);
-  const total = subtotal + shipping;
+  const total = subtotal;
   const totalCartQty = items.reduce((sum, item) => sum + item.quantity, 0);
 
   return (
@@ -456,10 +450,11 @@ export function CartView({
                       <button
                         type="button"
                         onClick={() => onUpdateQuantity(product.id, 0)}
-                        aria-label={`Remove ${loc.title}`}
-                        className="min-w-[36px] min-h-[36px] rounded-lg hover:bg-[#FDF2F2] text-[#8E2A2A] flex items-center justify-center shrink-0"
+                        aria-label={`${t.removeBtn} ${loc.title}`}
+                        className="min-h-[38px] px-2.5 rounded-lg border border-[#F2C6C6] bg-[#FDF2F2]/70 hover:bg-[#FDF2F2] text-[#8E2A2A] inline-flex items-center gap-1.5 text-xs font-semibold shrink-0 transition-colors"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{t.removeBtn}</span>
                       </button>
                     </div>
 
@@ -477,20 +472,20 @@ export function CartView({
                           type="button"
                           onClick={() => onUpdateQuantity(product.id, quantity - 1)}
                           aria-label={`Decrease ${loc.title}`}
-                          className="min-w-[38px] min-h-[38px] flex items-center justify-center text-[#1F1614] hover:bg-[#EFE4D6] rounded-l-xl transition-colors"
+                          className="min-w-[44px] min-h-[44px] flex items-center justify-center text-[#1F1614] hover:bg-[#EFE4D6] rounded-l-xl transition-colors"
                         >
-                          <Minus className="w-3.5 h-3.5" />
+                          <Minus className="w-4 h-4" />
                         </button>
-                        <span className="w-8 text-center text-sm font-semibold tabular-nums">
+                        <span className="w-9 text-center text-sm font-semibold tabular-nums">
                           {quantity}
                         </span>
                         <button
                           type="button"
                           onClick={() => onUpdateQuantity(product.id, quantity + 1)}
                           aria-label={`Increase ${loc.title}`}
-                          className="min-w-[38px] min-h-[38px] flex items-center justify-center text-[#1F1614] hover:bg-[#EFE4D6] rounded-r-xl transition-colors"
+                          className="min-w-[44px] min-h-[44px] flex items-center justify-center text-[#1F1614] hover:bg-[#EFE4D6] rounded-r-xl transition-colors"
                         >
-                          <Plus className="w-3.5 h-3.5" />
+                          <Plus className="w-4 h-4" />
                         </button>
                       </div>
                     </div>
@@ -510,19 +505,6 @@ export function CartView({
                   ₹{subtotal.toLocaleString('en-IN')}
                 </span>
               </div>
-              <div className="flex items-center justify-between text-[#5A423B]">
-                <span>{t.shipping}</span>
-                <span className="font-semibold text-[#1F1614]">
-                  {shipping === 0 ? t.free : `₹${shipping.toLocaleString('en-IN')}`}
-                </span>
-              </div>
-              {subtotal < FREE_SHIPPING_THRESHOLD && (
-                <p className="text-xs text-[#76615A]">
-                  {t.freeShippingHintPrefix}
-                  {(FREE_SHIPPING_THRESHOLD - subtotal).toLocaleString('en-IN')}{' '}
-                  {t.freeShippingHintSuffix}
-                </p>
-              )}
             </div>
 
             <div className="flex items-center justify-between text-lg font-bold tabular-nums">
@@ -541,21 +523,21 @@ export function CartView({
               </div>
             )}
 
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               <button
                 type="button"
                 disabled={confirmingOrder}
                 onClick={onConfirmOrder}
-                className="w-full min-h-[50px] px-6 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors shadow-xs"
+                className="w-full min-h-[52px] px-6 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] disabled:opacity-60 text-white font-bold text-base flex items-center justify-center gap-2 transition-colors shadow-xs"
               >
-                <CheckCircle2 className="w-4 h-4" />
+                <CheckCircle2 className="w-5 h-5" />
                 <span>{confirmingOrder ? t.checkingBalance : t.confirmOrder}</span>
               </button>
 
               <button
                 type="button"
                 onClick={onProceedToCheckout}
-                className="w-full min-h-[44px] px-6 rounded-xl border border-[#DFD0C0] hover:bg-[#FAF4EC] text-[#5A423B] font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors"
+                className="w-full min-h-[48px] px-6 rounded-xl border border-[#CBB6A0] bg-[#FAF4EC]/60 hover:bg-[#FAF4EC] text-[#5A423B] font-semibold text-sm flex items-center justify-center gap-2 transition-colors"
               >
                 <span>{t.proceedToCheckout}</span>
                 <ArrowRight className="w-4 h-4" />
@@ -652,6 +634,16 @@ export function CartView({
                       <p className="text-xs text-[#6B544D] truncate mt-0.5 tabular-nums">
                         {codesLine ? `${t.codeLabel}: ${codesLine} · ` : ''}{t.orderPriceLabel}: ₹{formatInr(entry.subtotal)}
                       </p>
+                      {linkedProduct && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenProduct(linkedProduct)}
+                          className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-[#6B1A1E] hover:underline"
+                        >
+                          <span>{t.viewProductBtn}</span>
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
 
                     <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-center gap-1.5 shrink-0 tabular-nums">
@@ -799,16 +791,16 @@ export function CommissionPackageModal({
             type="button"
             disabled={confirming}
             onClick={onConfirmPackage}
-            className="w-full min-h-[48px] rounded-xl bg-[#6B1A1E] hover:bg-[#541216] disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+            className="w-full min-h-[52px] rounded-xl bg-[#6B1A1E] hover:bg-[#541216] disabled:opacity-60 text-white text-base font-bold flex items-center justify-center gap-2 transition-colors"
           >
-            <CheckCircle2 className="w-4 h-4" />
+            <CheckCircle2 className="w-5 h-5" />
             <span>{confirming ? t.checkingBalance : t.confirmOrder}</span>
           </button>
 
           <button
             type="button"
             onClick={onClose}
-            className="w-full min-h-[42px] rounded-xl border border-[#E2D5C6] hover:bg-[#FAF4EC] text-xs font-semibold text-[#5A423B] transition-colors"
+            className="w-full min-h-[46px] rounded-xl border border-[#CBB6A0] hover:bg-[#FAF4EC] text-sm font-semibold text-[#5A423B] transition-colors"
           >
             {t.cancel}
           </button>
@@ -931,7 +923,7 @@ export function OrderCountdownModal({
             <button
               type="button"
               onClick={onClose}
-              className="w-full min-h-[44px] rounded-xl border border-[#E2D5C6] hover:bg-[#FAF4EC] text-xs font-semibold text-[#5A423B] transition-colors"
+              className="w-full min-h-[46px] rounded-xl border border-[#CBB6A0] hover:bg-[#FAF4EC] text-sm font-semibold text-[#5A423B] transition-colors"
             >
               {t.cancel}
             </button>
@@ -1000,9 +992,9 @@ export function OrderCountdownModal({
             <button
               type="button"
               onClick={onCompleteDone}
-              className="w-full min-h-[48px] rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-sm font-semibold transition-colors"
+              className="w-full min-h-[52px] rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-base font-bold transition-colors"
             >
-              {t.confirmBtn}
+              {t.confirmAndCompleteBtn}
             </button>
           </div>
         )}
@@ -1072,8 +1064,7 @@ export function CheckoutView({
     (sum, item) => sum + item.product.price * item.quantity,
     0
   );
-  const shipping = calculateShipping(subtotal);
-  const total = subtotal + shipping;
+  const total = subtotal;
   const totalCount = items.reduce((sum, item) => sum + item.quantity, 0);
 
   async function handleSaveNewAddress(e: React.FormEvent) {
@@ -1138,17 +1129,18 @@ export function CheckoutView({
 
   return (
     <div className="space-y-6 pb-8 max-w-4xl mx-auto">
-      <div className="flex items-center justify-between bg-[#6B1A1E] text-white rounded-2xl px-4 py-3.5 shadow-xs">
+      <div className="flex items-center justify-between gap-2 bg-[#6B1A1E] text-white rounded-2xl px-3 sm:px-4 py-3.5 shadow-xs">
         <button
           type="button"
           onClick={onBack}
           aria-label={t.goBack}
-          className="min-w-[44px] min-h-[44px] rounded-xl hover:bg-white/10 flex items-center justify-center transition-colors"
+          className="min-h-[44px] px-3 rounded-xl hover:bg-white/10 inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold transition-colors shrink-0"
         >
-          <ArrowLeft className="w-5 h-5" />
+          <ArrowLeft className="w-4 h-4" />
+          <span>{t.backBtn}</span>
         </button>
-        <h1 className="text-lg font-semibold">{t.checkoutTitle}</h1>
-        <div className="w-[44px]" />
+        <h1 className="text-lg font-semibold truncate">{t.checkoutTitle}</h1>
+        <div className="w-[68px] shrink-0" />
       </div>
 
       {error && (
@@ -1172,7 +1164,7 @@ export function CheckoutView({
               <button
                 type="button"
                 onClick={() => setEditingAddress((prev) => !prev)}
-                className="inline-flex items-center gap-0.5 text-xs font-semibold text-[#6B1A1E] hover:underline min-h-[36px] px-2"
+                className="inline-flex items-center gap-1 min-h-[40px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FAF4EC] hover:bg-[#EFE4D6] text-xs font-semibold text-[#6B1A1E] transition-colors"
               >
                 <span>{editingAddress ? t.close : t.change}</span>
                 <ChevronRight className="w-3.5 h-3.5" />
@@ -1309,7 +1301,7 @@ export function CheckoutView({
               <button
                 type="button"
                 onClick={() => setEditingPayment((prev) => !prev)}
-                className="inline-flex items-center gap-0.5 text-xs font-semibold text-[#6B1A1E] hover:underline min-h-[36px] px-2"
+                className="inline-flex items-center gap-1 min-h-[40px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FAF4EC] hover:bg-[#EFE4D6] text-xs font-semibold text-[#6B1A1E] transition-colors"
               >
                 <span>{editingPayment ? t.done : t.change}</span>
                 <ChevronRight className="w-3.5 h-3.5" />
@@ -1354,12 +1346,6 @@ export function CheckoutView({
                 ₹{subtotal.toLocaleString('en-IN')}
               </span>
             </div>
-            <div className="flex items-center justify-between text-[#5A423B]">
-              <span>{t.shipping}</span>
-              <span className="font-semibold text-[#1F1614]">
-                {shipping === 0 ? t.free : `₹${shipping.toLocaleString('en-IN')}`}
-              </span>
-            </div>
           </div>
 
           <div className="flex items-center justify-between text-lg font-bold tabular-nums">
@@ -1373,7 +1359,7 @@ export function CheckoutView({
             type="button"
             disabled={submitting || items.length === 0}
             onClick={handleConfirmOrder}
-            className="w-full min-h-[50px] rounded-xl bg-[#6B1A1E] hover:bg-[#541216] disabled:opacity-60 text-white font-semibold text-sm transition-colors shadow-xs"
+            className="w-full min-h-[52px] rounded-xl bg-[#6B1A1E] hover:bg-[#541216] disabled:opacity-60 text-white font-bold text-base transition-colors shadow-xs"
           >
             {submitting ? t.placingOrder : t.placeOrder}
           </button>
