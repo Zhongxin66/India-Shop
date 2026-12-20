@@ -26,6 +26,11 @@ import {
 import { generateTrackingRouteMapSvg } from './server/trackingMap.ts';
 import { CATEGORIES } from './src/shared/catalog.ts';
 import { normalizeIndianPhone } from './src/shared/phone.ts';
+import {
+  isSyntheticPhoneEmail,
+  isValidStorefrontFirebaseAccount,
+  syntheticEmailToPhone,
+} from './src/shared/firebasePhoneAuth.ts';
 import { getCommissionPackage } from './src/shared/commission.ts';
 
 dotenv.config();
@@ -286,6 +291,7 @@ app.post('/api/auth/firebase', async (req, res) => {
   const mode = req.body?.mode === 'register' ? 'register' : 'login';
   const invitationCode = cleanText(req.body?.invitationCode, 32);
   const rawPhone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+  const requestedName = cleanText(req.body?.name, 80);
 
   if (!idToken) {
     res.status(400).json({ error: 'Firebase authentication token is required.' });
@@ -300,36 +306,51 @@ app.post('/api/auth/firebase', async (req, res) => {
     return;
   }
 
-  if (!decoded.uid || !decoded.email_verified) {
+  const signInProvider =
+    typeof decoded.firebase?.sign_in_provider === 'string'
+      ? decoded.firebase.sign_in_provider
+      : null;
+
+  if (
+    !decoded.uid ||
+    !isValidStorefrontFirebaseAccount({
+      email: decoded.email,
+      emailVerified: decoded.email_verified,
+      signInProvider,
+    })
+  ) {
     res.status(403).json({
-      error: 'A verified email Google account is required to continue with Firebase.',
+      error: 'A verified Google account or valid mobile account is required to continue.',
     });
     return;
   }
 
   const firebaseUid = decoded.uid;
-  const email = cleanText(decoded.email ?? '', 120).toLowerCase();
-  const displayName = cleanText(decoded.name ?? '', 80) || 'KalaKart Member';
+  const isPhoneAuthAccount =
+    signInProvider === 'password' && isSyntheticPhoneEmail(decoded.email);
+  const phoneFromToken = isPhoneAuthAccount ? syntheticEmailToPhone(decoded.email) : null;
+  const email = isPhoneAuthAccount ? '' : cleanText(decoded.email ?? '', 120).toLowerCase();
+  const displayName = requestedName || cleanText(decoded.name ?? '', 80) || 'KalaKart Member';
+
+  type FirebaseUserDbRow = {
+    id: string;
+    name: string;
+    email: string;
+    phone: string;
+    default_payment_method: string;
+    vip_level: string;
+    credit_score: number;
+    balance: number;
+    account_status: string;
+    created_at: string;
+  };
 
   let row = db
     .prepare(
       `SELECT id, name, email, phone, default_payment_method, vip_level, credit_score, balance, account_status, created_at
        FROM users WHERE firebase_uid = ?`
     )
-    .get(firebaseUid) as
-    | {
-        id: string;
-        name: string;
-        email: string;
-        phone: string;
-        default_payment_method: string;
-        vip_level: string;
-        credit_score: number;
-        balance: number;
-        account_status: string;
-        created_at: string;
-      }
-    | undefined;
+    .get(firebaseUid) as FirebaseUserDbRow | undefined;
 
   if (!row) {
     const cloudProfile = await fetchUserCloudProfileWithIdToken(idToken, firebaseUid);
@@ -337,8 +358,9 @@ app.post('/api/auth/firebase', async (req, res) => {
     if (!cloudProfile) {
       if (mode !== 'register') {
         res.status(404).json({
-          error:
-            'No account found for this Google account. Please switch to Register and enter your invitation code.',
+          error: isPhoneAuthAccount
+            ? 'No account found for this mobile number. Please switch to Register and enter your invitation code.'
+            : 'No account found for this Google account. Please switch to Register and enter your invitation code.',
         });
         return;
       }
@@ -352,7 +374,7 @@ app.post('/api/auth/firebase', async (req, res) => {
     }
 
     let phoneToStore = `fb:${firebaseUid}`;
-    const candidatePhone = rawPhone || cloudProfile?.phone || '';
+    const candidatePhone = phoneFromToken || rawPhone || cloudProfile?.phone || '';
     if (candidatePhone) {
       const normalizedPhone = normalizeIndianPhone(candidatePhone);
       if (rawPhone && !normalizedPhone) {
@@ -366,9 +388,39 @@ app.post('/api/auth/firebase', async (req, res) => {
           .prepare('SELECT id FROM users WHERE phone = ?')
           .get(normalizedPhone) as { id: string } | undefined;
         if (existingPhone) {
-          if (rawPhone) {
+          if (rawPhone && !phoneFromToken) {
             res.status(409).json({
               error: 'This phone number is already registered. Please sign in with your phone and password.',
+            });
+            return;
+          }
+          // Link existing local phone row to this verified Firebase Auth phone account
+          if (phoneFromToken) {
+            db.prepare('UPDATE users SET firebase_uid = ? WHERE id = ?').run(
+              firebaseUid,
+              existingPhone.id
+            );
+            const linkedRow = db
+              .prepare(
+                `SELECT id, name, email, phone, default_payment_method, vip_level, credit_score, balance, account_status, created_at
+                 FROM users WHERE id = ?`
+              )
+              .get(existingPhone.id) as FirebaseUserDbRow;
+            const token = signAuthToken(linkedRow.id, linkedRow.phone);
+            res.json({
+              token,
+              user: {
+                id: linkedRow.id,
+                name: linkedRow.name,
+                email: isSyntheticPhoneEmail(linkedRow.email) ? '' : linkedRow.email ?? '',
+                phone: linkedRow.phone.startsWith('fb:') ? '' : linkedRow.phone,
+                defaultPaymentMethod: linkedRow.default_payment_method,
+                vipLevel: linkedRow.vip_level ?? 'VIP 1',
+                creditScore: typeof linkedRow.credit_score === 'number' ? linkedRow.credit_score : 100,
+                balance: typeof linkedRow.balance === 'number' ? linkedRow.balance : 0,
+                accountStatus: linkedRow.account_status === 'frozen' ? 'frozen' : 'active',
+                createdAt: linkedRow.created_at,
+              },
             });
             return;
           }
@@ -403,6 +455,11 @@ app.post('/api/auth/firebase', async (req, res) => {
     const resolvedBalance = cloudProfile?.balance ?? 0;
     const resolvedAccountStatus = cloudProfile?.accountStatus ?? 'active';
 
+    const cloudCleanEmail = isSyntheticPhoneEmail(cloudProfile?.email)
+      ? ''
+      : cleanText(cloudProfile?.email ?? '', 120).toLowerCase();
+    const resolvedEmail = email || cloudCleanEmail;
+
     db.prepare(
       `INSERT INTO users (
         id, name, email, phone, password_hash, default_payment_method,
@@ -411,7 +468,7 @@ app.post('/api/auth/firebase', async (req, res) => {
     ).run(
       candidateUserId,
       resolvedName,
-      email || cleanText(cloudProfile?.email ?? '', 120).toLowerCase(),
+      resolvedEmail,
       phoneToStore,
       unusableSecretHash,
       resolvedPaymentMethod,
@@ -429,7 +486,7 @@ app.post('/api/auth/firebase', async (req, res) => {
       user: {
         id: candidateUserId,
         name: resolvedName,
-        email: email || cleanText(cloudProfile?.email ?? '', 120).toLowerCase(),
+        email: resolvedEmail,
         phone: phoneToStore.startsWith('fb:') ? '' : phoneToStore,
         defaultPaymentMethod: resolvedPaymentMethod,
         vipLevel: resolvedVipLevel,
@@ -440,6 +497,16 @@ app.post('/api/auth/firebase', async (req, res) => {
       },
     });
     return;
+  }
+
+  if (phoneFromToken && row.phone.startsWith('fb:')) {
+    const phoneInUse = db
+      .prepare('SELECT id FROM users WHERE phone = ? AND id != ?')
+      .get(phoneFromToken, row.id) as { id: string } | undefined;
+    if (!phoneInUse) {
+      db.prepare('UPDATE users SET phone = ? WHERE id = ?').run(phoneFromToken, row.id);
+      row.phone = phoneFromToken;
+    }
   }
 
   if (email && row.email !== email) {

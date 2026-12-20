@@ -3,6 +3,7 @@ import { Eye, EyeOff, KeyRound, Lock, Phone, User as UserIcon } from 'lucide-rea
 import { api, setAuthToken } from '../lib/api';
 import { syncUserProfileToFirestore } from '../lib/firestoreSync';
 import { useLanguage } from '../lib/i18n';
+import { isSyntheticPhoneEmail, phoneToSyntheticEmail } from '../shared/firebasePhoneAuth';
 import { extractIndianMobileDigits, normalizeIndianPhone } from '../shared/phone';
 import type { User } from '../types';
 import { KalaKartLotusLogo } from './ArtisanalArtwork';
@@ -27,7 +28,11 @@ export function AuthPanel({
   onCancel,
 }: AuthPanelProps) {
   const { t } = useLanguage();
-  const { signInWithGoogle } = useFirebase();
+  const {
+    signInWithGoogle,
+    registerWithPhoneCredentials,
+    signInWithPhoneCredentials,
+  } = useFirebase();
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
   const [name, setName] = useState('');
   const [phoneDigits, setPhoneDigits] = useState('');
@@ -139,22 +144,172 @@ export function AuthPanel({
       return;
     }
 
+    const syntheticEmail = phoneToSyntheticEmail(normalizedPhone);
+    if (!syntheticEmail) {
+      setError(
+        'Please enter a valid 10-digit Indian mobile number (starting with 6, 7, 8, or 9).'
+      );
+      return;
+    }
+
     setLoading(true);
     try {
-      const response =
-        mode === 'register'
-          ? await api.register({
-              name: trimmedName,
-              phone: normalizedPhone,
-              password,
-              invitationCode: trimmedInvitationCode,
-            })
-          : await api.login({ phone: normalizedPhone, password });
+      if (mode === 'register') {
+        const fbUser = await registerWithPhoneCredentials(
+          syntheticEmail,
+          password,
+          trimmedName
+        );
+
+        let response;
+        try {
+          const idToken = await fbUser.getIdToken();
+          response = await api.loginWithFirebase({
+            idToken,
+            mode: 'register',
+            invitationCode: trimmedInvitationCode,
+            phone: normalizedPhone,
+            name: trimmedName,
+          });
+        } catch (linkErr) {
+          // Avoid leaving an unlinked orphan account if backend registration fails
+          await fbUser.delete().catch(() => {});
+          throw linkErr;
+        }
+
+        const resolvedUser: User = {
+          ...response.user,
+          email: isSyntheticPhoneEmail(response.user.email) ? '' : response.user.email,
+          phone: response.user.phone || normalizedPhone,
+        };
+
+        setAuthToken(response.token);
+        try {
+          await syncUserProfileToFirestore(fbUser.uid, resolvedUser, {
+            loginMethod: 'phone_linked',
+            invitationCode: trimmedInvitationCode,
+            email: '',
+          });
+        } catch (syncErr) {
+          console.error('Failed to persist phone profile to Firestore:', syncErr);
+          throw new Error(
+            'Your account was created, but cloud profile sync failed. Please check your connection and try signing in again.'
+          );
+        }
+
+        await onSuccess(resolvedUser, response.token);
+        return;
+      }
+
+      // Login mode: authenticate directly against Firebase Auth first
+      let fbUser;
+      try {
+        fbUser = await signInWithPhoneCredentials(syntheticEmail, password);
+      } catch (fbErr) {
+        const code = (fbErr as { code?: string })?.code ?? '';
+        if (code === 'auth/operation-not-allowed') {
+          setError(
+            'Permanent phone login requires enabling "Email/Password" in Firebase Console (Authentication → Sign-in method).'
+          );
+          return;
+        }
+        if (
+          code === 'auth/user-not-found' ||
+          code === 'auth/invalid-credential' ||
+          code === 'auth/wrong-password'
+        ) {
+          // Seamless fallback & cloud migration for legacy accounts saved only in local cache
+          try {
+            const legacyResponse = await api.login({ phone: normalizedPhone, password });
+            let activeToken = legacyResponse.token;
+            let activeUser: User = {
+              ...legacyResponse.user,
+              email: isSyntheticPhoneEmail(legacyResponse.user.email)
+                ? ''
+                : legacyResponse.user.email,
+              phone: legacyResponse.user.phone || normalizedPhone,
+            };
+
+            try {
+              const migratedFbUser = await registerWithPhoneCredentials(
+                syntheticEmail,
+                password,
+                activeUser.name
+              );
+              const idToken = await migratedFbUser.getIdToken();
+              const linked = await api.loginWithFirebase({
+                idToken,
+                mode: 'register',
+                invitationCode: REQUIRED_INVITATION_CODE,
+                phone: normalizedPhone,
+                name: activeUser.name,
+              });
+              activeToken = linked.token;
+              activeUser = {
+                ...linked.user,
+                email: isSyntheticPhoneEmail(linked.user.email) ? '' : linked.user.email,
+                phone: linked.user.phone || normalizedPhone,
+              };
+              await syncUserProfileToFirestore(migratedFbUser.uid, activeUser, {
+                loginMethod: 'phone_linked',
+                email: '',
+              });
+            } catch (migrateErr) {
+              console.warn('Legacy account cloud migration deferred:', migrateErr);
+            }
+
+            setAuthToken(activeToken);
+            await onSuccess(activeUser, activeToken);
+            return;
+          } catch {
+            setError('Invalid phone number or password.');
+            return;
+          }
+        }
+        throw fbErr;
+      }
+
+      const idToken = await fbUser.getIdToken();
+      const response = await api.loginWithFirebase({
+        idToken,
+        mode: 'login',
+        phone: normalizedPhone,
+      });
+
+      const resolvedUser: User = {
+        ...response.user,
+        email: isSyntheticPhoneEmail(response.user.email) ? '' : response.user.email,
+        phone: response.user.phone || normalizedPhone,
+      };
 
       setAuthToken(response.token);
-      await onSuccess(response.user, response.token);
+      try {
+        await syncUserProfileToFirestore(fbUser.uid, resolvedUser, {
+          loginMethod: 'phone_linked',
+          email: '',
+        });
+      } catch (syncErr) {
+        console.error('Failed to sync phone profile on login:', syncErr);
+      }
+
+      await onSuccess(resolvedUser, response.token);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Authentication failed.');
+      const code = (err as { code?: string })?.code ?? '';
+      if (code === 'auth/operation-not-allowed') {
+        setError(
+          'Permanent phone registration requires enabling "Email/Password" in Firebase Console (Authentication → Sign-in method).'
+        );
+      } else if (code === 'auth/email-already-in-use') {
+        setError('This phone number is already registered. Please sign in instead.');
+      } else if (code === 'auth/weak-password') {
+        setError('Password must be at least 6 characters long.');
+      } else if (code === 'auth/too-many-requests') {
+        setError('Too many attempts. Please wait a moment and try again.');
+      } else if (code === 'auth/network-request-failed') {
+        setError('Network error. Please check your internet connection and try again.');
+      } else {
+        setError(err instanceof Error ? err.message : 'Authentication failed.');
+      }
     } finally {
       setLoading(false);
     }

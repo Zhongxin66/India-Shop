@@ -33,6 +33,10 @@ import {
   getCommissionPackage,
   type CommissionPackageId,
 } from './shared/commission';
+import {
+  isSyntheticPhoneEmail,
+  isValidClientFirebaseUser,
+} from './shared/firebasePhoneAuth';
 import type {
   Address,
   AppNotification,
@@ -99,7 +103,9 @@ export default function App() {
 
   const isAccountFrozen = user?.accountStatus === 'frozen';
   const activeFirebaseUid =
-    authReady && firebaseUser && firebaseUser.emailVerified ? firebaseUser.uid : null;
+    authReady && isValidClientFirebaseUser(firebaseUser) && firebaseUser
+      ? firebaseUser.uid
+      : null;
   const [sessionResolved, setSessionResolved] = useState(false);
   const sessionRestoreAttemptedRef = useRef(false);
   const kk106ClickPendingRef = useRef(false);
@@ -366,7 +372,9 @@ export default function App() {
     const cloudUid =
       firebaseUidOverride ??
       activeFirebaseUid ??
-      (auth.currentUser?.emailVerified ? auth.currentUser.uid : null);
+      (isValidClientFirebaseUser(auth.currentUser) && auth.currentUser
+        ? auth.currentUser.uid
+        : null);
 
     if (
       cloudUid &&
@@ -455,15 +463,22 @@ export default function App() {
           try {
             const me = await api.getProfile();
             const restoredUser =
-              !me.user.email && firebaseUser?.emailVerified && firebaseUser.email
+              !me.user.email &&
+              firebaseUser?.emailVerified &&
+              firebaseUser.email &&
+              !isSyntheticPhoneEmail(firebaseUser.email)
                 ? { ...me.user, email: firebaseUser.email }
-                : me.user;
+                : isSyntheticPhoneEmail(me.user.email)
+                  ? { ...me.user, email: '' }
+                  : me.user;
             setUser(restoredUser);
             if (me.user.accountStatus !== 'frozen') {
               await hydrateAccountData(
                 [],
                 [],
-                firebaseUser?.emailVerified ? firebaseUser.uid : null
+                isValidClientFirebaseUser(firebaseUser) && firebaseUser
+                  ? firebaseUser.uid
+                  : null
               );
             }
             return;
@@ -472,12 +487,16 @@ export default function App() {
           }
         }
 
-        if (firebaseUser && firebaseUser.emailVerified) {
+        if (isValidClientFirebaseUser(firebaseUser) && firebaseUser) {
           try {
             const idToken = await firebaseUser.getIdToken();
             const res = await api.loginWithFirebase({ idToken, mode: 'login' });
             setAuthToken(res.token);
-            setUser(res.user);
+            setUser(
+              isSyntheticPhoneEmail(res.user.email)
+                ? { ...res.user, email: '' }
+                : res.user
+            );
             if (res.user.accountStatus !== 'frozen') {
               await hydrateAccountData([], [], firebaseUser.uid);
             }
@@ -498,6 +517,10 @@ export default function App() {
       return;
     }
 
+    const loginMethod: 'google' | 'phone_linked' = isSyntheticPhoneEmail(firebaseUser?.email)
+      ? 'phone_linked'
+      : 'google';
+
     void syncAccountSnapshotToFirestore(activeFirebaseUid, {
       user,
       addresses,
@@ -505,6 +528,7 @@ export default function App() {
       cart: cartItems,
       orders,
       commissionHistory: confirmedHistory,
+      loginMethod,
     });
 
     const unsubscribe = subscribeUserCloudActivity(activeFirebaseUid);
@@ -530,7 +554,9 @@ export default function App() {
     await hydrateAccountData(
       guestCart,
       guestWishlist,
-      auth.currentUser?.emailVerified ? auth.currentUser.uid : activeFirebaseUid
+      isValidClientFirebaseUser(auth.currentUser) && auth.currentUser
+        ? auth.currentUser.uid
+        : activeFirebaseUid
     );
     showToast(lang === 'hi' ? `वापसी पर स्वागत है, ${loggedInUser.name}!` : `Welcome back, ${loggedInUser.name}!`);
 
@@ -575,14 +601,18 @@ export default function App() {
   }
 
   async function recoverFirebaseSessionIfAvailable(): Promise<boolean> {
-    if (!firebaseUser || !firebaseUser.emailVerified) {
+    if (!isValidClientFirebaseUser(firebaseUser) || !firebaseUser) {
       return false;
     }
     try {
       const idToken = await firebaseUser.getIdToken();
       const res = await api.loginWithFirebase({ idToken, mode: 'login' });
       setAuthToken(res.token);
-      setUser(res.user);
+      setUser(
+        isSyntheticPhoneEmail(res.user.email)
+          ? { ...res.user, email: '' }
+          : res.user
+      );
       return true;
     } catch {
       return false;
@@ -890,7 +920,13 @@ export default function App() {
     const res = await api.updateProfile(payload);
     setUser(res.user);
     if (activeFirebaseUid) {
-      await syncUserProfileToFirestore(activeFirebaseUid, res.user).catch(() => {});
+      await syncUserProfileToFirestore(activeFirebaseUid, res.user, {
+        loginMethod: isSyntheticPhoneEmail(firebaseUser?.email)
+          ? 'phone_linked'
+          : 'google',
+      }).catch((err) => {
+        console.error('Failed to sync updated profile to Firestore:', err);
+      });
     }
     showToast(t.profileSavedToast);
   }

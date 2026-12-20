@@ -128,6 +128,7 @@ export const api = {
     mode: 'login' | 'register';
     invitationCode?: string;
     phone?: string;
+    name?: string;
   }) {
     return apiRequest<{ token: string; user: User }>('/api/auth/firebase', {
       method: 'POST',

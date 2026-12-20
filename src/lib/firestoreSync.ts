@@ -16,6 +16,7 @@ import firebaseBlueprint from '../../firebase-blueprint.json';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type { CategoryId, Product, SvgArtKey } from '../shared/catalog';
 import type { CommissionPackageId } from '../shared/commission';
+import { isSyntheticPhoneEmail } from '../shared/firebasePhoneAuth';
 import type {
   Address,
   AdminUserRecord,
@@ -103,11 +104,12 @@ export async function syncUserProfileToFirestore(
   const ref = doc(db, 'users', safeUid);
   const profileProps = firebaseBlueprint.entities.UserCloudProfile.properties;
 
-  const resolvedEmail = boundText(
+  const candidateEmail = boundText(
     options?.email ?? user.email,
     profileProps.email.maxLength,
     ''
   );
+  const resolvedEmail = isSyntheticPhoneEmail(candidateEmail) ? '' : candidateEmail;
   const resolvedLoginMethod = options?.loginMethod ?? 'google';
   const resolvedInvitationCode = boundText(
     options?.invitationCode,
@@ -449,9 +451,12 @@ export async function syncAccountSnapshotToFirestore(
     cart: CartItem[];
     orders: Order[];
     commissionHistory?: ConfirmedOrderRecord[];
+    loginMethod?: 'google' | 'phone_linked';
   }
 ): Promise<void> {
-  await syncUserProfileToFirestore(uid, data.user);
+  await syncUserProfileToFirestore(uid, data.user, {
+    loginMethod: data.loginMethod ?? 'google',
+  });
   for (const addr of data.addresses) {
     await syncAddressToFirestore(uid, addr);
   }
@@ -767,7 +772,10 @@ export async function adminListCloudUsers(): Promise<CloudUserRecord[]> {
         uid: typeof data.uid === 'string' ? data.uid : d.id,
         displayName:
           typeof data.displayName === 'string' ? data.displayName : 'KalaKart Member',
-        email: typeof data.email === 'string' ? data.email : '',
+        email:
+          typeof data.email === 'string' && !isSyntheticPhoneEmail(data.email)
+            ? data.email
+            : '',
         phone: typeof data.phone === 'string' ? data.phone : '',
         linkedAccountId: typeof data.linkedAccountId === 'string' ? data.linkedAccountId : '',
         defaultPaymentMethod: resolvePaymentMethod(

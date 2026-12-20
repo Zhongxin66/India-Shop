@@ -19,6 +19,10 @@ import {
   type SvgArtKey,
 } from '../src/shared/catalog.ts';
 import { normalizeIndianPhone } from '../src/shared/phone.ts';
+import {
+  isSyntheticPhoneEmail,
+  syntheticEmailToPhone,
+} from '../src/shared/firebasePhoneAuth.ts';
 import { getCommissionPackage } from '../src/shared/commission.ts';
 import { generateTrackingRouteMapSvg } from './trackingMap.ts';
 
@@ -2330,9 +2334,12 @@ adminRouter.post('/cloud/restore', requireAdmin, (req, res) => {
     const firebaseUid = cleanText(u?.uid, 128);
     if (!firebaseUid) continue;
     const name = cleanText(u?.displayName, 80) || 'KalaKart Member';
-    const email = cleanText(u?.email, 120).toLowerCase();
+    const rawEmail = cleanText(u?.email, 120).toLowerCase();
+    const email = isSyntheticPhoneEmail(rawEmail) ? '' : rawEmail;
     const rawPhone = cleanText(u?.phone, 20);
-    const normalizedPhone = rawPhone ? normalizeIndianPhone(rawPhone) : null;
+    const normalizedPhone =
+      (rawPhone ? normalizeIndianPhone(rawPhone) : null) ||
+      (isSyntheticPhoneEmail(rawEmail) ? syntheticEmailToPhone(rawEmail) : null);
     const defaultPaymentMethod = ALLOWED_PAYMENT_METHODS.has(u?.defaultPaymentMethod)
       ? u.defaultPaymentMethod
       : 'UPI (Google Pay)';

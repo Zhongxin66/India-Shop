@@ -1,8 +1,11 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import {
+  createUserWithEmailAndPassword,
   onAuthStateChanged,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile,
   type User as FirebaseUser,
 } from 'firebase/auth';
 import { auth, googleProvider, testConnection } from '../firebase';
@@ -12,6 +15,15 @@ interface FirebaseContextValue {
   authReady: boolean;
   firestoreReady: boolean;
   signInWithGoogle: () => Promise<FirebaseUser | null>;
+  registerWithPhoneCredentials: (
+    syntheticEmail: string,
+    password: string,
+    displayName?: string
+  ) => Promise<FirebaseUser>;
+  signInWithPhoneCredentials: (
+    syntheticEmail: string,
+    password: string
+  ) => Promise<FirebaseUser>;
   signOutFirebase: () => Promise<void>;
 }
 
@@ -46,6 +58,27 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
     return credential.user ?? null;
   }
 
+  async function registerWithPhoneCredentials(
+    syntheticEmail: string,
+    password: string,
+    displayName?: string
+  ): Promise<FirebaseUser> {
+    const credential = await createUserWithEmailAndPassword(auth, syntheticEmail, password);
+    const trimmedName = displayName?.trim();
+    if (trimmedName) {
+      await updateProfile(credential.user, { displayName: trimmedName }).catch(() => {});
+    }
+    return credential.user;
+  }
+
+  async function signInWithPhoneCredentials(
+    syntheticEmail: string,
+    password: string
+  ): Promise<FirebaseUser> {
+    const credential = await signInWithEmailAndPassword(auth, syntheticEmail, password);
+    return credential.user;
+  }
+
   async function signOutFirebase(): Promise<void> {
     await signOut(auth);
   }
@@ -57,6 +90,8 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
         authReady,
         firestoreReady,
         signInWithGoogle,
+        registerWithPhoneCredentials,
+        signInWithPhoneCredentials,
         signOutFirebase,
       }}
     >
