@@ -228,17 +228,7 @@ export function WishlistView({
                           </div>
                         </div>
 
-                        <div className="pt-3 border-t border-[#F0E6D9] flex items-center justify-between gap-3 tabular-nums">
-                          <div className="flex items-baseline gap-2">
-                            <span className="text-xl font-bold text-[#6B1A1E]">
-                              ₹{product.price.toLocaleString('en-IN')}
-                            </span>
-                            {product.originalPrice && (
-                              <span className="text-xs text-[#8C746C] line-through">
-                                ₹{product.originalPrice.toLocaleString('en-IN')}
-                              </span>
-                            )}
-                          </div>
+                        <div className="pt-3 border-t border-[#F0E6D9] flex items-center justify-end gap-3">
                           <button
                             type="button"
                             onClick={() => handleHeartProduct(product.id)}
@@ -331,10 +321,7 @@ export function WishlistView({
                       </p>
                     </div>
 
-                    <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-center gap-2 shrink-0 tabular-nums">
-                      <span className="text-sm sm:text-base font-bold text-[#6B1A1E]">
-                        ₹{product.price.toLocaleString('en-IN')}
-                      </span>
+                    <div className="flex sm:flex-col items-center sm:items-end justify-end sm:justify-center gap-2 shrink-0 tabular-nums">
                       <span className="text-[11px] text-[#76615A] whitespace-nowrap">
                         {t.savedWord} {formatSavedTime(createdAt)}
                       </span>
@@ -376,11 +363,6 @@ export function CartView({
   onOpenProduct,
 }: CartViewProps) {
   const { t, productCopy, formatSavedTime } = useLanguage();
-  const subtotal = items.reduce(
-    (sum, item) => sum + item.product.price * item.quantity,
-    0
-  );
-  const total = subtotal;
   const totalCartQty = items.reduce((sum, item) => sum + item.quantity, 0);
 
   return (
@@ -462,10 +444,7 @@ export function CartView({
                       {t.codeLabel}: {product.code} · {loc.artisan}
                     </p>
 
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5">
-                      <span className="text-sm sm:text-base font-bold text-[#6B1A1E] tabular-nums">
-                        ₹{product.price.toLocaleString('en-IN')}
-                      </span>
+                    <div className="mt-3 flex flex-wrap items-center justify-end gap-2.5">
 
                       <div className="inline-flex items-center rounded-xl border border-[#E2D5C6] bg-[#FCF9F5]">
                         <button
@@ -498,20 +477,9 @@ export function CartView({
           {/* Summary Card */}
           <div className="lg:col-span-5 bg-white rounded-3xl border border-[#E7DACB] p-6 space-y-4">
             <h2 className="text-base font-bold text-[#1F1614]">{t.orderSummary}</h2>
-            <div className="space-y-2.5 text-sm border-b border-[#EFE4D6] pb-4 tabular-nums">
-              <div className="flex items-center justify-between text-[#5A423B]">
-                <span>{t.subtotal}</span>
-                <span className="font-semibold text-[#1F1614]">
-                  ₹{subtotal.toLocaleString('en-IN')}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between text-lg font-bold tabular-nums">
-              <span className="text-[#1F1614]">{t.total}</span>
-              <span className="text-[#6B1A1E] text-xl">
-                ₹{total.toLocaleString('en-IN')}
-              </span>
+            <div className="flex items-center justify-between text-sm text-[#5A423B] border-b border-[#EFE4D6] pb-4 tabular-nums">
+              <span>{totalCartQty === 1 ? t.itemSingular : t.itemPlural}</span>
+              <span className="font-semibold text-[#1F1614]">{totalCartQty}</span>
             </div>
 
             {orderError && (
@@ -667,6 +635,8 @@ export function CartView({
 
 interface CommissionPackageModalProps {
   items: HydratedCartItem[];
+  orderAmount: string;
+  onChangeOrderAmount: (value: string) => void;
   selectedPackageId: CommissionPackageId;
   confirming?: boolean;
   error?: string | null;
@@ -677,6 +647,8 @@ interface CommissionPackageModalProps {
 
 export function CommissionPackageModal({
   items,
+  orderAmount,
+  onChangeOrderAmount,
   selectedPackageId,
   confirming = false,
   error,
@@ -684,11 +656,13 @@ export function CommissionPackageModal({
   onConfirmPackage,
   onClose,
 }: CommissionPackageModalProps) {
-  const { t, packageCopy } = useLanguage();
-  const productSubtotal = items.reduce(
-    (sum, item) => sum + item.product.price * item.quantity,
-    0
-  );
+  const { lang, t, packageCopy } = useLanguage();
+  const parsedAmount = Number(orderAmount);
+  const validOrderAmount =
+    Number.isFinite(parsedAmount) && parsedAmount > 0
+      ? Math.round(parsedAmount * 100) / 100
+      : 0;
+  const totalItems = items.reduce((sum, item) => sum + item.quantity, 0);
 
   return (
     <div
@@ -715,21 +689,46 @@ export function CommissionPackageModal({
             {t.selectCommissionPackage}
           </h2>
           <p className="text-xs sm:text-sm text-[#76615A] mt-1">
-            {t.choosePackageSubtitle}
+            {lang === 'hi'
+              ? `ऑर्डर राशि दर्ज करें और अपने ${totalItems} आइटम के लिए पैकेज चुनें।`
+              : `Enter your order amount and choose a package for your ${totalItems} ${totalItems === 1 ? 'item' : 'items'}.`}
           </p>
         </div>
 
-        <div className="rounded-2xl bg-[#FAF4EC] border border-[#E7DACB] px-4 py-3 flex items-center justify-between text-xs sm:text-sm tabular-nums">
-          <span className="text-[#5A423B] font-medium">{t.orderProductPrice}</span>
-          <span className="font-bold text-[#1F1614]">
-            ₹{formatInr(productSubtotal)}
-          </span>
+        <div className="space-y-1.5">
+          <label
+            htmlFor="confirm-order-amount-input"
+            className="block text-xs font-semibold text-[#5A423B]"
+          >
+            {lang === 'hi' ? 'ऑर्डर राशि (₹)' : 'Enter Order Amount (₹)'}
+          </label>
+          <div className="flex items-stretch rounded-2xl border border-[#DFD0C0] bg-[#FAF4EC] focus-within:ring-2 focus-within:ring-[#6B1A1E]/25 focus-within:border-[#6B1A1E] overflow-hidden">
+            <span className="flex items-center px-4 bg-[#EFE4D6] border-r border-[#DFD0C0] text-base font-bold text-[#6B1A1E] select-none">
+              ₹
+            </span>
+            <input
+              id="confirm-order-amount-input"
+              type="text"
+              inputMode="decimal"
+              autoFocus
+              value={orderAmount}
+              onChange={(e) => {
+                const cleaned = e.target.value.replace(/[^0-9.]/g, '');
+                const parts = cleaned.split('.');
+                const normalized =
+                  parts.length > 2 ? `${parts[0]}.${parts.slice(1).join('')}` : cleaned;
+                onChangeOrderAmount(normalized);
+              }}
+              placeholder={lang === 'hi' ? 'राशि दर्ज करें' : 'Enter amount'}
+              className="w-full min-h-[50px] px-4 bg-transparent text-base font-bold text-[#1F1614] tabular-nums focus:outline-none"
+            />
+          </div>
         </div>
 
         <div className="space-y-3" role="radiogroup" aria-label={t.selectCommissionPackage}>
           {COMMISSION_PACKAGES.map((pkg) => {
             const isSelected = pkg.id === selectedPackageId;
-            const estimatedCommission = Math.round(productSubtotal * pkg.rate * 100) / 100;
+            const estimatedCommission = Math.round(validOrderAmount * pkg.rate * 100) / 100;
             const locPkg = packageCopy(pkg);
             return (
               <button
@@ -812,6 +811,7 @@ export function CommissionPackageModal({
 
 interface OrderCountdownModalProps {
   items: HydratedCartItem[];
+  orderAmount: number;
   commissionPackage: CommissionPackage;
   onClose: () => void;
   onCompleteDone: () => void;
@@ -832,11 +832,12 @@ function formatInr(amount: number): string {
 
 export function OrderCountdownModal({
   items,
+  orderAmount,
   commissionPackage,
   onClose,
   onCompleteDone,
 }: OrderCountdownModalProps) {
-  const { t, packageCopy, productCopy } = useLanguage();
+  const { lang, t, packageCopy, productCopy } = useLanguage();
   const [secondsLeft, setSecondsLeft] = useState(30);
   const locPkg = packageCopy(commissionPackage);
 
@@ -848,12 +849,9 @@ export function OrderCountdownModal({
     return () => clearInterval(timer);
   }, [secondsLeft]);
 
-  const productSubtotal = items.reduce(
-    (sum, item) => sum + item.product.price * item.quantity,
-    0
-  );
+  const effectiveAmount = Math.max(0, Math.round(orderAmount * 100) / 100);
   const totalCommission =
-    Math.round(productSubtotal * commissionPackage.rate * 100) / 100;
+    Math.round(effectiveAmount * commissionPackage.rate * 100) / 100;
   const progressPercent = Math.round(((30 - secondsLeft) / 30) * 100);
   const isComplete = secondsLeft === 0;
 
@@ -914,9 +912,9 @@ export function OrderCountdownModal({
             </div>
 
             <div className="rounded-2xl bg-[#FAF4EC] border border-[#E7DACB] p-3.5 text-xs text-[#5A423B] flex items-center justify-between tabular-nums">
-              <span>{t.orderProductPrice} ({locPkg.title})</span>
+              <span>{lang === 'hi' ? 'ऑर्डर राशि' : 'Order Amount'} ({locPkg.title})</span>
               <span className="font-bold text-[#1F1614] text-sm">
-                ₹{formatInr(productSubtotal)}
+                ₹{formatInr(effectiveAmount)}
               </span>
             </div>
 
@@ -956,33 +954,25 @@ export function OrderCountdownModal({
                 +₹{formatInr(totalCommission)}
               </p>
               <p className="text-xs text-[#F7E8D8]/85">
-                {commissionPackage.percent}% {t.ofWord} ₹{formatInr(productSubtotal)} {t.productPriceLower}
+                {commissionPackage.percent}% {t.ofWord} ₹{formatInr(effectiveAmount)}
               </p>
             </div>
 
-            {/* Per-Product Breakdown */}
+            {/* Per-Product Breakdown (without product prices) */}
             <div className="rounded-2xl bg-[#FAF4EC] border border-[#E7DACB] p-4 text-left space-y-2.5 max-h-48 overflow-y-auto">
               <p className="text-xs font-bold text-[#1F1614]">{t.productBreakdown}</p>
               {items.map(({ product, quantity }) => {
-                const linePrice = product.price * quantity;
-                const lineCommission =
-                  Math.round(linePrice * commissionPackage.rate * 100) / 100;
                 const loc = productCopy(product);
                 return (
                   <div
                     key={product.id}
                     className="flex items-center justify-between gap-3 text-xs border-t border-[#EFE4D6] pt-2 tabular-nums"
                   >
-                    <div className="min-w-0">
-                      <p className="font-semibold text-[#1F1614] truncate">
-                        {loc.title} × {quantity}
-                      </p>
-                      <p className="text-[#76615A]">
-                        {t.priceWord}: ₹{formatInr(linePrice)}
-                      </p>
-                    </div>
-                    <span className="font-bold text-[#065F46] whitespace-nowrap shrink-0">
-                      +₹{formatInr(lineCommission)} ({commissionPackage.percent}%)
+                    <p className="font-semibold text-[#1F1614] truncate">
+                      {loc.title}
+                    </p>
+                    <span className="font-semibold text-[#5A423B] whitespace-nowrap shrink-0">
+                      × {quantity}
                     </span>
                   </div>
                 );

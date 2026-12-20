@@ -91,6 +91,7 @@ export default function App() {
   const [showPackageSelectModal, setShowPackageSelectModal] = useState(false);
   const [selectedCommissionPkgId, setSelectedCommissionPkgId] =
     useState<CommissionPackageId>('pkg1');
+  const [customOrderAmount, setCustomOrderAmount] = useState<string>('');
   const [packageModalError, setPackageModalError] = useState<string | null>(null);
   const [showConfirmCountdown, setShowConfirmCountdown] = useState(false);
   const [cartOrderError, setCartOrderError] = useState<string | null>(null);
@@ -840,6 +841,7 @@ export default function App() {
   function handleConfirmOrder() {
     setCartOrderError(null);
     setPackageModalError(null);
+    setCustomOrderAmount('');
     if (hydratedCart.length === 0) return;
     setShowPackageSelectModal(true);
   }
@@ -849,15 +851,22 @@ export default function App() {
     setPackageModalError(null);
     if (hydratedCart.length === 0) return;
 
+    const rawAmount = Number(customOrderAmount);
+    if (!customOrderAmount.trim() || !Number.isFinite(rawAmount) || rawAmount <= 0 || rawAmount > 10000000) {
+      setPackageModalError(
+        lang === 'hi'
+          ? 'कृपया मान्य ऑर्डर राशि दर्ज करें।'
+          : 'Please enter a valid order amount.'
+      );
+      return;
+    }
+    const orderAmountValue = Math.round(rawAmount * 100) / 100;
+
     setConfirmingOrder(true);
     try {
-      const productSubtotal = hydratedCart.reduce(
-        (sum, item) => sum + item.product.price * item.quantity,
-        0
-      );
       const latestUser = await refreshUserAndGet();
       const latestBalance = latestUser?.balance ?? 0;
-      if (latestBalance < productSubtotal) {
+      if (latestBalance < orderAmountValue) {
         setPackageModalError(t.notEnoughBalanceToast);
         setCartOrderError(t.notEnoughBalanceToast);
         showToast(t.notEnoughBalanceToast);
@@ -1391,6 +1400,11 @@ export default function App() {
       {showPackageSelectModal && hydratedCart.length > 0 && (
         <CommissionPackageModal
           items={hydratedCart}
+          orderAmount={customOrderAmount}
+          onChangeOrderAmount={(val) => {
+            setCustomOrderAmount(val);
+            setPackageModalError(null);
+          }}
           selectedPackageId={selectedCommissionPkgId}
           confirming={confirmingOrder}
           error={packageModalError}
@@ -1412,9 +1426,15 @@ export default function App() {
       {showConfirmCountdown && hydratedCart.length > 0 && (() => {
         const activeCommissionPackage =
           getCommissionPackage(selectedCommissionPkgId) ?? COMMISSION_PACKAGES[0];
+        const parsedOrderAmount = Math.round(Number(customOrderAmount) * 100) / 100;
+        const confirmedOrderAmount =
+          Number.isFinite(parsedOrderAmount) && parsedOrderAmount > 0
+            ? parsedOrderAmount
+            : 0;
         return (
           <OrderCountdownModal
             items={hydratedCart}
+            orderAmount={confirmedOrderAmount}
             commissionPackage={activeCommissionPackage}
             onClose={() => setShowConfirmCountdown(false)}
             onCompleteDone={async () => {
@@ -1424,7 +1444,8 @@ export default function App() {
                 try {
                   const res = await api.claimCommission(
                     previousCart,
-                    activeCommissionPackage.id
+                    activeCommissionPackage.id,
+                    confirmedOrderAmount
                   );
                   setUser(res.user);
                   setCartItems([]);
@@ -1464,10 +1485,7 @@ export default function App() {
                   showToast(message);
                 }
               } else {
-                const subtotal = hydratedCart.reduce(
-                  (sum, item) => sum + item.product.price * item.quantity,
-                  0
-                );
+                const subtotal = confirmedOrderAmount;
                 const commissionEarned =
                   Math.round(subtotal * activeCommissionPackage.rate * 100) / 100;
                 const localEntry: ConfirmedOrderRecord = {
@@ -1483,7 +1501,7 @@ export default function App() {
                     productId: product.id,
                     code: product.code,
                     title: productCopy(product).title,
-                    unitPrice: product.price,
+                    unitPrice: 0,
                     quantity,
                     image: product.image,
                     svgKey: product.svgKey,

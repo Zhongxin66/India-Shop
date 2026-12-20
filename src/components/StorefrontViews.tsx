@@ -488,26 +488,14 @@ export function HomeView({
                     </div>
 
                     <div className="space-y-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2 tabular-nums">
-                        <div className="flex flex-wrap items-baseline gap-1.5 sm:gap-2">
-                          <span className="text-base sm:text-lg font-bold text-[#1F1614]">
-                            ₹{product.price.toLocaleString('en-IN')}
-                          </span>
-                          {product.originalPrice && (
-                            <span className="text-xs text-[#8C746C] line-through">
-                              ₹{product.originalPrice.toLocaleString('en-IN')}
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-1 text-xs text-[#5A423B]">
-                          <Star className="w-3.5 h-3.5 fill-[#E6A82E] text-[#E6A82E]" />
-                          <span className="font-semibold text-[#1F1614]">
-                            {product.rating}
-                          </span>
-                          <span className="text-[#8C746C]">
-                            ({formatReviewCount(product.reviewCount)})
-                          </span>
-                        </div>
+                      <div className="flex items-center gap-1 text-xs text-[#5A423B] tabular-nums">
+                        <Star className="w-3.5 h-3.5 fill-[#E6A82E] text-[#E6A82E]" />
+                        <span className="font-semibold text-[#1F1614]">
+                          {product.rating}
+                        </span>
+                        <span className="text-[#8C746C]">
+                          ({formatReviewCount(product.reviewCount)})
+                        </span>
                       </div>
 
                       <button
@@ -815,24 +803,12 @@ export function CategoriesView({
                   </div>
 
                   <div className="space-y-3 pt-2 border-t border-[#F0E6D9]">
-                    <div className="flex items-center justify-between gap-2 tabular-nums">
-                      <div className="flex items-baseline gap-2">
-                        <span className="text-xl font-bold text-[#6B1A1E]">
-                          ₹{product.price.toLocaleString('en-IN')}
-                        </span>
-                        {product.originalPrice && (
-                          <span className="text-xs text-[#8C746C] line-through">
-                            ₹{product.originalPrice.toLocaleString('en-IN')}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-1 text-xs text-[#5A423B]">
-                        <Star className="w-3.5 h-3.5 fill-[#E6A82E] text-[#E6A82E]" />
-                        <span className="font-semibold text-[#1F1614]">{product.rating}</span>
-                        <span className="text-[#8C746C]">
-                          ({formatReviewCount(product.reviewCount)})
-                        </span>
-                      </div>
+                    <div className="flex items-center gap-1 text-xs text-[#5A423B] tabular-nums">
+                      <Star className="w-3.5 h-3.5 fill-[#E6A82E] text-[#E6A82E]" />
+                      <span className="font-semibold text-[#1F1614]">{product.rating}</span>
+                      <span className="text-[#8C746C]">
+                        ({formatReviewCount(product.reviewCount)})
+                      </span>
                     </div>
 
                     {/* - / + quantity input and Add to Cart button */}
@@ -993,22 +969,6 @@ export function ProductDetailView({
               {loc.title}
             </h1>
 
-            <div className="mt-3 flex flex-wrap items-baseline gap-3 tabular-nums">
-              <span className="text-2xl sm:text-3xl font-bold text-[#6B1A1E]">
-                ₹{product.price.toLocaleString('en-IN')}
-              </span>
-              {product.originalPrice && (
-                <span className="text-base text-[#8C746C] line-through">
-                  ₹{product.originalPrice.toLocaleString('en-IN')}
-                </span>
-              )}
-              {product.discountLabel && (
-                <span className="text-xs font-semibold text-[#B45309] bg-[#FDE8C8] px-2.5 py-1 rounded-md">
-                  {product.discountLabel}
-                </span>
-              )}
-            </div>
-
             <div className="mt-3 flex items-center gap-1.5 text-sm text-[#5A423B] tabular-nums">
               <Star className="w-4 h-4 fill-[#E6A82E] text-[#E6A82E]" />
               <span className="font-semibold text-[#1F1614]">{product.rating}</span>
@@ -1133,9 +1093,6 @@ export function ProductDetailView({
                   </div>
                   <div className="p-3">
                     <h3 className="text-sm font-semibold text-[#1F1614] truncate">{itemLoc.title}</h3>
-                    <p className="text-sm font-bold text-[#6B1A1E] mt-1 tabular-nums">
-                      ₹{item.price.toLocaleString('en-IN')}
-                    </p>
                   </div>
                 </button>
               );

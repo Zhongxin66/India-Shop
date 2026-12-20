@@ -283,7 +283,11 @@ export const api = {
     return apiRequest<{ history: ConfirmedOrderRecord[] }>('/api/auth/commission-history');
   },
 
-  claimCommission(items: CartItem[], packageId: CommissionPackageId = 'pkg1') {
+  claimCommission(
+    items: CartItem[],
+    packageId: CommissionPackageId = 'pkg1',
+    orderAmount?: number
+  ) {
     return apiRequest<{
       commissionEarned: number;
       commissionPercent: number;
@@ -292,7 +296,11 @@ export const api = {
       historyEntry: ConfirmedOrderRecord;
     }>('/api/auth/claim-commission', {
       method: 'POST',
-      body: JSON.stringify({ items, packageId }),
+      body: JSON.stringify({
+        items,
+        packageId,
+        ...(orderAmount !== undefined ? { orderAmount } : {}),
+      }),
     });
   },
 

@@ -703,8 +703,23 @@ app.post('/api/auth/claim-commission', requireAuth, (req: AuthedRequest, res) =>
     });
   }
 
-  if (subtotal <= 0 || verifiedItems.length === 0) {
+  if (verifiedItems.length === 0) {
     res.status(400).json({ error: 'No valid products found for commission.' });
+    return;
+  }
+
+  const rawOrderAmount = req.body?.orderAmount;
+  if (rawOrderAmount !== undefined && rawOrderAmount !== null && rawOrderAmount !== '') {
+    const parsedOrderAmount = Number(rawOrderAmount);
+    if (!Number.isFinite(parsedOrderAmount) || parsedOrderAmount <= 0 || parsedOrderAmount > 10000000) {
+      res.status(400).json({ error: 'Please enter a valid order amount.' });
+      return;
+    }
+    subtotal = Math.round(parsedOrderAmount * 100) / 100;
+  }
+
+  if (subtotal <= 0) {
+    res.status(400).json({ error: 'Please enter a valid order amount.' });
     return;
   }
 
