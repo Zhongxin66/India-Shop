@@ -25,6 +25,7 @@ import {
   syncWishlistItemToFirestore,
 } from './lib/firestoreSync';
 import { useFirebase } from './components/FirebaseProvider';
+import { ThemeToggle } from './components/ThemeToggle';
 import { useBranding } from './lib/branding';
 import { useLanguage } from './lib/i18n';
 import { PRODUCTS, type Product } from './shared/catalog';
@@ -1055,8 +1056,9 @@ export default function App() {
             </button>
           </nav>
 
-          {/* Zone 3: Single Primary Action */}
-          <div className="shrink-0">
+          {/* Zone 3: Theme switch + Primary Action */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <ThemeToggle variant="surface" />
             {user ? (
               <button
                 type="button"

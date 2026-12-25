@@ -6,6 +6,7 @@ import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { FirebaseProvider } from './components/FirebaseProvider.tsx';
 import { BrandingProvider } from './lib/branding.tsx';
 import { LanguageProvider } from './lib/i18n.tsx';
+import { ThemeProvider } from './lib/theme.tsx';
 import './index.css';
 
 function isAdminLocation(): boolean {
@@ -46,12 +47,14 @@ function RootRouter() {
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
-    <LanguageProvider>
-      <BrandingProvider>
-        <FirebaseProvider>
-          <RootRouter />
-        </FirebaseProvider>
-      </BrandingProvider>
-    </LanguageProvider>
+    <ThemeProvider>
+      <LanguageProvider>
+        <BrandingProvider>
+          <FirebaseProvider>
+            <RootRouter />
+          </FirebaseProvider>
+        </BrandingProvider>
+      </LanguageProvider>
+    </ThemeProvider>
   </ErrorBoundary>
 );

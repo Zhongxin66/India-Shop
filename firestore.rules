@@ -614,10 +614,10 @@ service cloud.firestore {
       allow delete: if isVerifiedUser() && isValidId(mediaId) && isAdmin();
     }
 
-    // Catalog Products Collection (Admin-only reads & updates)
+    // Catalog Products Collection (Public read for active catalog products; admin-only writes & wishlist-only reads)
     match /products/{productId} {
-      allow get: if isValidId(productId) && isAdmin();
-      allow list: if isAdmin();
+      allow get: if isValidId(productId) && (isAdmin() || (resource != null && resource.data.wishlistOnly == false));
+      allow list: if isAdmin() || resource.data.wishlistOnly == false;
       allow create: if isVerifiedUser() &&
         isValidId(productId) &&
         isValidCatalogProduct(incoming()) &&

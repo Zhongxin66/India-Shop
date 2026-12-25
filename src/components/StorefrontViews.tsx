@@ -31,6 +31,7 @@ import { useLanguage } from '../lib/i18n';
 import type { SelectedCategoryFilter, User } from '../types';
 import { KalaKartLotusLogo, ProductMedia } from './ArtisanalArtwork';
 import { LanguageSwitcher } from './LanguageSwitcher';
+import { ThemeToggle } from './ThemeToggle';
 
 function formatReviewCount(count: number): string {
   if (count >= 1000) {
@@ -175,7 +176,10 @@ export function HomeView({
                 </div>
               </div>
 
-              <LanguageSwitcher variant="hero" className="shrink-0" />
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <LanguageSwitcher variant="hero" className="shrink-0" />
+                <ThemeToggle variant="hero" className="md:hidden" />
+              </div>
             </div>
 
             <div className="mt-5 sm:mt-8 lg:mt-10 max-w-md">

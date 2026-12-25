@@ -9,6 +9,7 @@ import type { User } from '../types';
 import { KalaKartLotusLogo } from './ArtisanalArtwork';
 import { useFirebase } from './FirebaseProvider';
 import { LanguageSwitcher } from './LanguageSwitcher';
+import { ThemeToggle } from './ThemeToggle';
 
 const REQUIRED_INVITATION_CODE = 'INF541';
 
@@ -320,8 +321,9 @@ export function AuthPanel({
       data-auth-panel="true"
       className="bg-white rounded-2xl border border-[#E7DACB] p-5 sm:p-8 shadow-sm max-w-md w-full mx-auto"
     >
-      <div className="flex justify-center mb-4">
+      <div className="flex flex-wrap items-center justify-center gap-2 mb-4">
         <LanguageSwitcher variant="surface" />
+        <ThemeToggle variant="surface" />
       </div>
 
       <div className="flex flex-col items-center text-center mb-5 sm:mb-6">

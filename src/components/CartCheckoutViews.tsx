@@ -1050,11 +1050,6 @@ export function CheckoutView({
   const activeAddress =
     addresses.find((a) => a.id === selectedAddressId) ?? defaultAddr ?? null;
 
-  const subtotal = items.reduce(
-    (sum, item) => sum + item.product.price * item.quantity,
-    0
-  );
-  const total = subtotal;
   const totalCount = items.reduce((sum, item) => sum + item.quantity, 0);
 
   async function handleSaveNewAddress(e: React.FormEvent) {
@@ -1087,13 +1082,8 @@ export function CheckoutView({
     setError(null);
     setSubmitting(true);
     try {
-      const latestBalance = onEnsureFreshBalance
-        ? await onEnsureFreshBalance()
-        : user.balance;
-      if (latestBalance < subtotal) {
-        setError(t.notEnoughBalanceToast);
-        onOrderErrorToast?.(t.notEnoughBalanceToast);
-        return;
+      if (onEnsureFreshBalance) {
+        await onEnsureFreshBalance();
       }
 
       if (!activeAddress) {
@@ -1327,22 +1317,11 @@ export function CheckoutView({
         {/* Order Summary */}
         <div className="lg:col-span-5 bg-white rounded-2xl border border-[#E7DACB] p-6 space-y-4">
           <h2 className="font-bold text-base text-[#1F1614]">{t.orderSummary}</h2>
-          <div className="space-y-2.5 text-sm border-b border-[#EFE4D6] pb-4 tabular-nums">
-            <div className="flex items-center justify-between text-[#5A423B]">
-              <span>
-                {totalCount} {totalCount === 1 ? t.itemWordCapSingular : t.itemWordCapPlural}
-              </span>
-              <span className="font-semibold text-[#1F1614]">
-                ₹{subtotal.toLocaleString('en-IN')}
-              </span>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between text-lg font-bold tabular-nums">
-            <span>{t.total}</span>
-            <span className="text-[#6B1A1E] text-xl">
-              ₹{total.toLocaleString('en-IN')}
+          <div className="flex items-center justify-between text-sm text-[#5A423B] border-b border-[#EFE4D6] pb-4 tabular-nums">
+            <span>
+              {totalCount === 1 ? t.itemWordCapSingular : t.itemWordCapPlural}
             </span>
+            <span className="font-semibold text-[#1F1614]">{totalCount}</span>
           </div>
 
           <button

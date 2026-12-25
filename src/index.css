@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-display: "Cormorant Garamond", Georgia, serif;
@@ -35,3 +36,202 @@
 .font-display {
   font-family: var(--font-display);
 }
+
+/* Warm artisanal Dark Mode palette scoped cleanly to html.dark */
+html.dark {
+  color-scheme: dark;
+  background-color: #16110F;
+  color: #F5EDE4;
+}
+
+html.dark body {
+  background-color: #16110F;
+  color: #F5EDE4;
+}
+
+/* Main page & subtle neutral surfaces */
+html.dark .bg-\[\#FAF4EC\],
+html.dark .bg-\[\#F4EFE8\],
+html.dark .bg-\[\#FBF7F1\],
+html.dark .bg-\[\#FAF7F2\],
+html.dark .bg-\[\#FCF9F5\] {
+  background-color: #16110F;
+}
+
+html.dark .bg-\[\#FAF4EC\]\/95 {
+  background-color: rgba(22, 17, 15, 0.94);
+}
+
+html.dark .bg-\[\#FAF4EC\]\/60 {
+  background-color: rgba(42, 32, 28, 0.65);
+}
+
+/* Elevated cards, modals & sticky bars */
+html.dark .bg-white {
+  background-color: #211916;
+}
+
+html.dark .bg-white\/95,
+html.dark .bg-white\/90 {
+  background-color: rgba(33, 25, 22, 0.95);
+}
+
+/* Secondary warm panels */
+html.dark .bg-\[\#F5ECE2\],
+html.dark .bg-\[\#F6EBDC\],
+html.dark .bg-\[\#F3E9DC\],
+html.dark .bg-\[\#EFE4D6\],
+html.dark .bg-\[\#F8F1E8\],
+html.dark .bg-\[\#F7F0E6\],
+html.dark .bg-\[\#E7DACB\] {
+  background-color: #2A201C;
+}
+
+html.dark .hover\:bg-\[\#FAF4EC\]:hover,
+html.dark .hover\:bg-\[\#FCF9F5\]:hover,
+html.dark .hover\:bg-\[\#F7F0E6\]:hover,
+html.dark .hover\:bg-\[\#F5ECE2\]:hover,
+html.dark .hover\:bg-\[\#EFE4D6\]:hover,
+html.dark .hover\:bg-\[\#EAE0D3\]:hover,
+html.dark .hover\:bg-\[\#E7DACB\]:hover,
+html.dark .hover\:bg-white:hover {
+  background-color: #342823;
+}
+
+/* Subtle maroon accent tints */
+html.dark .bg-\[\#6B1A1E\]\/5,
+html.dark .bg-\[\#6B1A1E\]\/\[0\.06\],
+html.dark .bg-\[\#6B1A1E\]\/10 {
+  background-color: rgba(240, 164, 167, 0.12);
+}
+
+/* Borders & dividers */
+html.dark .border-\[\#E7DACB\],
+html.dark .border-\[\#EAE0D3\],
+html.dark .border-\[\#EAE0D5\],
+html.dark .border-\[\#EFE4D6\],
+html.dark .border-\[\#E2D5C6\],
+html.dark .border-\[\#DFD0C0\],
+html.dark .border-\[\#F0E6D9\],
+html.dark .border-\[\#F2E7DA\],
+html.dark .border-\[\#CBB6A0\],
+html.dark .hover\:border-\[\#CBB6A0\]:hover {
+  border-color: #3D302A;
+}
+
+html.dark .divide-\[\#EFE4D6\] > :not(:last-child),
+html.dark .divide-\[\#F2E7DA\] > :not(:last-child) {
+  border-color: #3A2E29;
+}
+
+/* Typography contrast hierarchy */
+html.dark .text-\[\#1F1614\],
+html.dark .text-\[\#2C1B19\],
+html.dark .text-\[\#2D211E\],
+html.dark .text-\[\#4B3934\],
+html.dark .hover\:text-\[\#1F1614\]:hover {
+  color: #F5EDE4;
+}
+
+html.dark .text-\[\#5A423B\],
+html.dark .text-\[\#6B544D\] {
+  color: #D2C3B5;
+}
+
+html.dark .text-\[\#76615A\],
+html.dark .text-\[\#8C746C\] {
+  color: #B29F90;
+}
+
+/* Keep brand accent text legible on dark cards without altering solid maroon buttons */
+html.dark .text-\[\#6B1A1E\]:not(.bg-\[\#E6A82E\]),
+html.dark .hover\:text-\[\#6B1A1E\]:hover {
+  color: #F0A4A7;
+}
+
+/* Ensure contrast inside bright saffron/gold pills and dark text chips */
+html.dark .bg-\[\#E6A82E\].text-\[\#1F1614\],
+html.dark .bg-\[\#E6A82E\].text-\[\#2C1B19\] {
+  color: #1F1614;
+}
+
+/* Semantic status & alert tints */
+html.dark .bg-\[\#FDF2F2\],
+html.dark .bg-\[\#FDF2F2\]\/70,
+html.dark .bg-\[\#FBE4E4\] {
+  background-color: #2F1718;
+}
+
+html.dark .border-\[\#F2C6C6\] {
+  border-color: #6B2D30;
+}
+
+html.dark .text-\[\#8A1C1C\],
+html.dark .text-\[\#8E2A2A\],
+html.dark .text-\[\#9B1C1C\] {
+  color: #FCA5A5;
+}
+
+html.dark .bg-\[\#ECFDF5\] {
+  background-color: #132A21;
+}
+
+html.dark .border-\[\#A7F3D0\] {
+  border-color: #1F5B42;
+}
+
+html.dark .text-\[\#065F46\] {
+  color: #86EFAC;
+}
+
+html.dark .bg-\[\#FFFBEB\] {
+  background-color: #2D2312;
+}
+
+html.dark .border-\[\#FDE68A\] {
+  border-color: #6B5120;
+}
+
+html.dark .text-\[\#92400E\] {
+  color: #FCD34D;
+}
+
+html.dark .bg-\[\#FDE8C8\] {
+  background-color: #3A2914;
+}
+
+html.dark .text-\[\#B45309\] {
+  color: #FBBF24;
+}
+
+/* Form controls */
+html.dark input,
+html.dark textarea,
+html.dark select {
+  color: #F5EDE4;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #9A887B;
+}
+
+html.dark option {
+  background-color: #211916;
+  color: #F5EDE4;
+}
+
+/* Keep solid maroon CTA buttons and focus ring crisp */
+html.dark .bg-\[\#6B1A1E\] {
+  background-color: #6B1A1E;
+}
+
+html.dark .bg-\[\#6B1A1E\].text-white,
+html.dark .hover\:bg-\[\#6B1A1E\]:hover.hover\:text-white {
+  color: #FFFFFF;
+}
+
+html.dark .border-\[\#6B1A1E\] {
+  border-color: #C45C61;
+}
+

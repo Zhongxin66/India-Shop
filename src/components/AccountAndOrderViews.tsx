@@ -16,12 +16,14 @@ import {
   LogOut,
   Mail,
   MapPin,
+  Moon,
   Package,
   Phone,
   RefreshCw,
   Search,
   ShieldCheck,
   ShoppingBag,
+  Sun,
   Trash2,
   Truck,
   Wallet,
@@ -35,6 +37,8 @@ import {
 import { api } from '../lib/api';
 import { useBranding } from '../lib/branding';
 import { useLanguage } from '../lib/i18n';
+import { useTheme } from '../lib/theme';
+import { ThemeToggle } from './ThemeToggle';
 import type { Product } from '../shared/catalog';
 import type {
   Address,
@@ -572,8 +576,9 @@ export function ProfileView({
   onOpenProduct,
   onOpenWishlist,
 }: ProfileViewProps) {
-  const { t, orderStatusLabel, formatSavedTime } = useLanguage();
+  const { lang, t, orderStatusLabel, formatSavedTime } = useLanguage();
   const { branding } = useBranding();
+  const { isDark } = useTheme();
   const [editName, setEditName] = useState(user?.name ?? '');
   const [editPhoneDigits, setEditPhoneDigits] = useState(
     extractIndianMobileDigits(user?.phone ?? '')
@@ -1076,6 +1081,22 @@ export function ProfileView({
               </div>
               <ChevronRight className="w-4 h-4 text-[#76615A]" />
             </button>
+
+            <div className="w-full min-h-[64px] px-5 sm:px-6 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3.5">
+                <div className="w-9 h-9 rounded-xl bg-[#F8F1E8] flex items-center justify-center">
+                  {isDark ? (
+                    <Sun className="w-4 h-4 text-[#E6A82E]" />
+                  ) : (
+                    <Moon className="w-4 h-4 text-[#6B1A1E]" />
+                  )}
+                </div>
+                <span className="text-sm sm:text-base font-medium text-[#1F1614]">
+                  {lang === 'hi' ? 'थीम (डार्क / लाइट)' : 'Appearance'}
+                </span>
+              </div>
+              <ThemeToggle variant="surface" />
+            </div>
 
             <button
               type="button"

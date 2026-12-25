@@ -3,6 +3,7 @@ import { ExternalLink } from 'lucide-react';
 import { useBranding } from '../lib/branding';
 import { AdminView } from './AdminView';
 import { KalaKartLotusLogo } from './ArtisanalArtwork';
+import { ThemeToggle } from './ThemeToggle';
 
 interface AdminPortalAppProps {
   onOpenStorefront: () => void;
@@ -41,15 +42,18 @@ export function AdminPortalApp({ onOpenStorefront }: AdminPortalAppProps) {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onOpenStorefront}
-            className="min-h-[40px] px-3 sm:px-4 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-          >
-            <span className="hidden min-[380px]:inline">Open Storefront</span>
-            <span className="min-[380px]:hidden">Store</span>
-            <ExternalLink className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <ThemeToggle variant="admin" />
+            <button
+              type="button"
+              onClick={onOpenStorefront}
+              className="min-h-[40px] px-3 sm:px-4 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <span className="hidden min-[380px]:inline">Open Storefront</span>
+              <span className="min-[380px]:hidden">Store</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </header>
 
