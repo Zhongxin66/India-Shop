@@ -104,6 +104,13 @@ export const api = {
     return apiRequest<{ products: Product[] }>('/api/catalog');
   },
 
+  checkRegistrationAllowed(payload: { phone?: string }) {
+    return apiRequest<{ allowed: boolean }>('/api/auth/check-registration', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   register(payload: {
     phone: string;
     password: string;

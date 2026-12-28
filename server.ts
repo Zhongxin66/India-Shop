@@ -5,12 +5,27 @@ import dotenv from 'dotenv';
 import express from 'express';
 import {
   hashPassword,
+  hashPasswordAsync,
   requireAuth,
   requireTokenUser,
   signAuthToken,
   verifyFixedSecret,
   verifyPassword,
+  verifyPasswordAsync,
 } from './server/auth.ts';
+import {
+  createAuthFailureTracker,
+  createConcurrencyGuard,
+  createRateLimiter,
+  getClientIp,
+  securityHeadersMiddleware,
+} from './server/security.ts';
+import {
+  checkRegistrationAllowed,
+  isIpBlockedFromApp,
+  logRegistrationAttempt,
+  recordSuccessfulRegistration,
+} from './server/registrationGuard.ts';
 import {
   adminRouter,
   getCompanyBranding,
@@ -65,10 +80,78 @@ const REQUIRED_INVITATION_CODE = 'INF541';
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
-app.use('/api/admin/products/upload-image', express.json({ limit: '5mb' }));
-app.use('/api/admin/branding/upload-logo', express.json({ limit: '5mb' }));
-app.use('/api/admin/cloud/restore', express.json({ limit: '15mb' }));
-app.use(express.json({ limit: '256kb' }));
+app.use(securityHeadersMiddleware);
+
+const LARGE_ADMIN_BODY_PATHS = new Set([
+  '/api/admin/products/upload-image',
+  '/api/admin/branding/upload-logo',
+  '/api/admin/cloud/restore',
+]);
+
+const healthLimiter = createRateLimiter({
+  name: 'health',
+  windowMs: 60 * 1000,
+  maxRequests: 120,
+  maxKeys: 5000,
+});
+
+const apiConcurrencyGuard = createConcurrencyGuard(
+  200,
+  'Server is currently handling high traffic. Please retry in a moment.'
+);
+
+const apiBurstLimiter = createRateLimiter({
+  name: 'api-burst',
+  windowMs: 5 * 1000,
+  maxRequests: 45,
+  maxKeys: 10000,
+  skip: (req) => req.path === '/health',
+  message: 'Too many requests sent too quickly. Please wait a moment and try again.',
+});
+
+const apiGeneralLimiter = createRateLimiter({
+  name: 'api-general',
+  windowMs: 60 * 1000,
+  maxRequests: 180,
+  maxKeys: 10000,
+  skip: (req) => req.path === '/health',
+  message: 'Too many requests. Please slow down and try again shortly.',
+});
+
+const authLimiter = createRateLimiter({
+  name: 'auth',
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 20,
+  maxKeys: 10000,
+  message: 'Too many sign-in or registration attempts. Please wait a few minutes and try again.',
+});
+
+const sensitiveActionLimiter = createRateLimiter({
+  name: 'sensitive-action',
+  windowMs: 10 * 60 * 1000,
+  maxRequests: 25,
+  maxKeys: 10000,
+  message: 'Too many requests for this action. Please wait a moment and try again.',
+});
+
+const loginFailures = createAuthFailureTracker({
+  maxFailures: 8,
+  windowMs: 15 * 60 * 1000,
+  blockMs: 5 * 60 * 1000,
+});
+
+app.use('/api', apiConcurrencyGuard, apiBurstLimiter, apiGeneralLimiter);
+
+const defaultJsonParser = express.json({ limit: '256kb' });
+app.use((req, res, next) => {
+  // Defer large JSON parsing until after requireAdmin runs on admin upload/restore routes
+  if (req.method === 'POST' && LARGE_ADMIN_BODY_PATHS.has(req.path)) {
+    next();
+    return;
+  }
+  defaultJsonParser(req, res, next);
+});
+
 app.use(
   '/uploads',
   express.static(uploadsDir, {
@@ -107,8 +190,11 @@ function generateUniqueAddressDeliveryId(): string {
 // Admin routes
 app.use('/api/admin', adminRouter);
 
+let brandingCache: { expiresAt: number; payload: { branding: ReturnType<typeof getCompanyBranding> } } | null = null;
+let catalogCache: { expiresAt: number; products: ReturnType<typeof listAllProductsFromDb> } | null = null;
+
 // Health check (verifies API + SQLite database connectivity)
-app.get('/api/health', (_req, res) => {
+app.get('/api/health', healthLimiter, (_req, res) => {
   try {
     db.prepare('SELECT 1 AS ok').get();
     res.json({ ok: true, database: 'connected' });
@@ -117,17 +203,33 @@ app.get('/api/health', (_req, res) => {
   }
 });
 
-// Public Company Branding
+// Public Company Branding (short TTL cache absorbs read spikes)
 app.get('/api/branding', (_req, res) => {
-  res.json({ branding: getCompanyBranding() });
+  const now = Date.now();
+  if (!brandingCache || brandingCache.expiresAt <= now) {
+    brandingCache = {
+      expiresAt: now + 3000,
+      payload: { branding: getCompanyBranding() },
+    };
+  }
+  res.setHeader('Cache-Control', 'public, max-age=5');
+  res.json(brandingCache.payload);
 });
 
-// Public Catalog
+// Public Catalog (short TTL cache absorbs read spikes)
 app.get('/api/catalog', (req, res) => {
   const q = cleanText(req.query.q, 80).toLowerCase();
   const category = cleanText(req.query.category, 40);
 
-  const allProducts = listAllProductsFromDb();
+  const now = Date.now();
+  if (!catalogCache || catalogCache.expiresAt <= now) {
+    catalogCache = {
+      expiresAt: now + 3000,
+      products: listAllProductsFromDb(),
+    };
+  }
+
+  const allProducts = catalogCache.products;
   const filtered =
     !q && !category
       ? allProducts
@@ -145,14 +247,54 @@ app.get('/api/catalog', (req, res) => {
           return matchesCategory && matchesQuery;
         });
 
+  res.setHeader('Cache-Control', 'public, max-age=3');
   res.json({
     categories: CATEGORIES,
     products: filtered,
   });
 });
 
-// Register (India Phone Number + Password + Invitation Code, duplicate phone prevented)
-app.post('/api/auth/register', (req, res) => {
+// Pre-check anti-spam registration rules BEFORE client creates a Firebase Auth user
+app.post('/api/auth/check-registration', authLimiter, (req, res) => {
+  const clientIp = getClientIp(req);
+  const rawPhone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+  const normalizedPhone = rawPhone ? normalizeIndianPhone(rawPhone) : null;
+
+  if (rawPhone && !normalizedPhone) {
+    res.status(400).json({
+      error: 'Please enter a valid 10-digit Indian mobile number (starting with 6, 7, 8, or 9).',
+    });
+    return;
+  }
+
+  // Allow existing exact phone account to fall through to duplicate handling without prefix ban
+  if (normalizedPhone) {
+    const existingPhone = db
+      .prepare('SELECT id FROM users WHERE phone = ?')
+      .get(normalizedPhone);
+    if (existingPhone) {
+      res.status(409).json({
+        error: 'This phone number is already registered. Please sign in instead.',
+      });
+      return;
+    }
+  }
+
+  const check = checkRegistrationAllowed(clientIp, normalizedPhone);
+  if (!check.allowed) {
+    res.status(403).json({
+      error: check.error ?? 'Registration blocked due to suspicious activity.',
+      code: check.code ?? 'REGISTRATION_BLOCKED',
+    });
+    return;
+  }
+
+  res.json({ allowed: true });
+});
+
+// Register (India Phone Number + Password + Invitation Code, duplicate phone & spam prevented)
+app.post('/api/auth/register', authLimiter, async (req, res) => {
+  const clientIp = getClientIp(req);
   const rawName = cleanText(req.body?.name, 80);
   const normalizedPhone = normalizeIndianPhone(req.body?.phone);
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
@@ -183,8 +325,22 @@ app.post('/api/auth/register', (req, res) => {
     .prepare('SELECT id FROM users WHERE phone = ?')
     .get(normalizedPhone);
   if (existing) {
+    logRegistrationAttempt({
+      ip: clientIp,
+      phone: normalizedPhone,
+      outcome: 'phone_duplicate',
+    });
     res.status(409).json({
       error: 'This phone number is already registered. Please sign in instead.',
+    });
+    return;
+  }
+
+  const regCheck = checkRegistrationAllowed(clientIp, normalizedPhone);
+  if (!regCheck.allowed) {
+    res.status(403).json({
+      error: regCheck.error ?? 'Registration blocked due to suspicious activity.',
+      code: regCheck.code ?? 'REGISTRATION_BLOCKED',
     });
     return;
   }
@@ -192,7 +348,12 @@ app.post('/api/auth/register', (req, res) => {
   const name = rawName;
   const userId = crypto.randomUUID();
   const now = new Date().toISOString();
-  const passwordHash = hashPassword(password);
+  const passwordHash = await hashPasswordAsync(password);
+  if (!passwordHash) {
+    res.setHeader('Retry-After', '5');
+    res.status(503).json({ error: 'Server is busy handling traffic. Please retry shortly.' });
+    return;
+  }
 
   try {
     db.prepare(
@@ -209,6 +370,12 @@ app.post('/api/auth/register', (req, res) => {
     }
     throw err;
   }
+
+  recordSuccessfulRegistration({
+    ip: clientIp,
+    userId,
+    phone: normalizedPhone,
+  });
 
   const token = signAuthToken(userId, normalizedPhone);
   res.status(201).json({
@@ -229,11 +396,23 @@ app.post('/api/auth/register', (req, res) => {
 });
 
 // Login (India Phone Number + Password)
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', authLimiter, async (req, res) => {
+  const clientIp = getClientIp(req);
+  if (isIpBlockedFromApp(clientIp)) {
+    res.status(403).json({
+      error: 'This IP address has been blocked from accessing the app due to suspicious activity.',
+      code: 'IP_BLOCKED',
+    });
+    return;
+  }
+  if (loginFailures.checkBlocked(req, res)) {
+    return;
+  }
+
   const normalizedPhone = normalizeIndianPhone(req.body?.phone);
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
-  if (!normalizedPhone || !password) {
+  if (!normalizedPhone || !password || password.length > 128) {
     res.status(400).json({
       error: 'Please enter a valid Indian phone number and password.',
     });
@@ -261,11 +440,20 @@ app.post('/api/auth/login', (req, res) => {
       }
     | undefined;
 
-  if (!row || !verifyPassword(password, row.password_hash)) {
+  const passwordCheck = row ? await verifyPasswordAsync(password, row.password_hash) : false;
+  if (passwordCheck === 'busy') {
+    res.setHeader('Retry-After', '5');
+    res.status(503).json({ error: 'Server is busy handling traffic. Please retry shortly.' });
+    return;
+  }
+
+  if (!row || !passwordCheck) {
+    loginFailures.recordFailure(req);
     res.status(401).json({ error: 'Invalid phone number or password.' });
     return;
   }
 
+  loginFailures.recordSuccess(req);
   const accountStatus = row.account_status === 'frozen' ? 'frozen' : 'active';
   const token = signAuthToken(row.id, row.phone);
   res.json({
@@ -286,7 +474,14 @@ app.post('/api/auth/login', (req, res) => {
 });
 
 // Firebase Auth Sign In / Register (verifies Firebase ID token and links/creates account)
-app.post('/api/auth/firebase', async (req, res) => {
+app.post('/api/auth/firebase', authLimiter, async (req, res) => {
+  if (isIpBlockedFromApp(getClientIp(req))) {
+    res.status(403).json({
+      error: 'This IP address has been blocked from accessing the app due to suspicious activity.',
+      code: 'IP_BLOCKED',
+    });
+    return;
+  }
   const idToken = typeof req.body?.idToken === 'string' ? req.body.idToken.trim() : '';
   const mode = req.body?.mode === 'register' ? 'register' : 'login';
   const invitationCode = cleanText(req.body?.invitationCode, 32);
@@ -460,6 +655,20 @@ app.post('/api/auth/firebase', async (req, res) => {
       : cleanText(cloudProfile?.email ?? '', 120).toLowerCase();
     const resolvedEmail = email || cloudCleanEmail;
 
+    const clientIp = getClientIp(req);
+    const candidateNormalizedForCheck = !phoneToStore.startsWith('fb:') ? phoneToStore : null;
+
+    if (!cloudProfile) {
+      const regCheck = checkRegistrationAllowed(clientIp, candidateNormalizedForCheck);
+      if (!regCheck.allowed) {
+        res.status(403).json({
+          error: regCheck.error ?? 'Registration blocked due to suspicious activity.',
+          code: regCheck.code ?? 'REGISTRATION_BLOCKED',
+        });
+        return;
+      }
+    }
+
     db.prepare(
       `INSERT INTO users (
         id, name, email, phone, password_hash, default_payment_method,
@@ -479,6 +688,14 @@ app.post('/api/auth/firebase', async (req, res) => {
       firebaseUid,
       resolvedCreatedAt
     );
+
+    if (!cloudProfile) {
+      recordSuccessfulRegistration({
+        ip: clientIp,
+        userId: candidateUserId,
+        phone: candidateNormalizedForCheck,
+      });
+    }
 
     const token = signAuthToken(candidateUserId, phoneToStore);
     res.status(cloudProfile ? 200 : 201).json({
@@ -1713,7 +1930,7 @@ app.get('/api/withdrawals/my', requireAuth, (req: AuthedRequest, res) => {
   });
 });
 
-app.post('/api/withdrawals', requireAuth, (req: AuthedRequest, res) => {
+app.post('/api/withdrawals', sensitiveActionLimiter, requireAuth, async (req: AuthedRequest, res) => {
   const userId = req.authUser!.id;
   const bankName = cleanText(req.body?.bankName, 100);
   const accountHolderName = cleanText(req.body?.accountHolderName, 100);
@@ -1753,13 +1970,19 @@ app.post('/api/withdrawals', requireAuth, (req: AuthedRequest, res) => {
     return;
   }
 
-  const isCodeValid = envCode
+  const codeCheck = envCode
     ? verifyFixedSecret(withdrawalCode, envCode)
     : storedHash
-      ? verifyPassword(withdrawalCode, storedHash)
+      ? await verifyPasswordAsync(withdrawalCode, storedHash)
       : false;
 
-  if (!isCodeValid) {
+  if (codeCheck === 'busy') {
+    res.setHeader('Retry-After', '5');
+    res.status(503).json({ error: 'Server is busy handling traffic. Please retry shortly.' });
+    return;
+  }
+
+  if (!codeCheck) {
     res.status(403).json({
       error: 'Invalid withdrawal code. Please check your withdrawal code and try again.',
     });
@@ -1810,6 +2033,35 @@ async function startServer() {
     res.status(404).json({ error: 'API endpoint not found.' });
   });
 
+  // Safe global error handler: returns clean JSON for malformed/oversized payloads without leaking stack traces
+  app.use(
+    (
+      err: { status?: number; type?: string; message?: string },
+      req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (res.headersSent) {
+        next(err);
+        return;
+      }
+      if (err?.type === 'entity.too.large' || err?.status === 413) {
+        res.status(413).json({ error: 'Request payload is too large.' });
+        return;
+      }
+      const errStatus = err?.status;
+      if (err instanceof SyntaxError && errStatus === 400) {
+        res.status(400).json({ error: 'Invalid JSON payload.' });
+        return;
+      }
+      if (req.path.startsWith('/api/')) {
+        res.status(500).json({ error: 'An unexpected server error occurred.' });
+        return;
+      }
+      res.status(500).send('Internal server error');
+    }
+  );
+
   if (!isProd) {
     const disableHmr = process.env.DISABLE_HMR === 'true';
     const viteReady = import('vite').then(({ createServer: createViteServer }) =>
@@ -1847,6 +2099,13 @@ async function startServer() {
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`KalaKart server listening on http://0.0.0.0:${PORT}`);
   });
+
+  // Slowloris and hung-connection protection
+  server.keepAliveTimeout = 5000;
+  server.headersTimeout = 10000;
+  server.requestTimeout = 30000;
+  server.maxHeadersCount = 60;
+  server.maxRequestsPerSocket = 100;
 
   server.on('error', (err) => {
     console.error('Failed to start KalaKart server:', err);

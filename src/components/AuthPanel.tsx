@@ -70,6 +70,12 @@ export function AuthPanel({
 
     setGoogleLoading(true);
     try {
+      if (mode === 'register') {
+        await api.checkRegistrationAllowed({
+          ...(optionalPhone ? { phone: optionalPhone } : {}),
+        });
+      }
+
       const fbUser = await signInWithGoogle();
       if (!fbUser) {
         return;
@@ -156,6 +162,8 @@ export function AuthPanel({
     setLoading(true);
     try {
       if (mode === 'register') {
+        await api.checkRegistrationAllowed({ phone: normalizedPhone });
+
         const fbUser = await registerWithPhoneCredentials(
           syntheticEmail,
           password,

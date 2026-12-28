@@ -1,6 +1,9 @@
 import crypto from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
 import { db } from './db.ts';
+import { createAsyncSemaphore } from './security.ts';
+
+const scryptSemaphore = createAsyncSemaphore(16);
 
 const TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const SIGNING_SECRET =
@@ -29,10 +32,30 @@ export interface AdminRequest extends Request {
   adminRole?: 'admin' | 'staff';
 }
 
+function scryptAsync(password: string, salt: string, keylen: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(password, salt, keylen, (err, derivedKey) => {
+      if (err) reject(err);
+      else resolve(derivedKey);
+    });
+  });
+}
+
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(password, salt, 64).toString('hex');
   return `${salt}:${derived}`;
+}
+
+export async function hashPasswordAsync(password: string): Promise<string | null> {
+  if (!scryptSemaphore.tryAcquire()) return null;
+  try {
+    const salt = crypto.randomBytes(16).toString('hex');
+    const derived = (await scryptAsync(password, salt, 64)).toString('hex');
+    return `${salt}:${derived}`;
+  } finally {
+    scryptSemaphore.release();
+  }
 }
 
 export function verifyPassword(password: string, storedHash: string): boolean {
@@ -47,6 +70,27 @@ export function verifyPassword(password: string, storedHash: string): boolean {
     return crypto.timingSafeEqual(keyBuf, derivedBuf);
   } catch {
     return false;
+  }
+}
+
+export async function verifyPasswordAsync(
+  password: string,
+  storedHash: string
+): Promise<boolean | 'busy'> {
+  const parts = storedHash.split(':');
+  if (parts.length !== 2) return false;
+  const [salt, keyHex] = parts;
+  if (!salt || !keyHex) return false;
+  if (!scryptSemaphore.tryAcquire()) return 'busy';
+  try {
+    const keyBuf = Buffer.from(keyHex, 'hex');
+    const derivedBuf = await scryptAsync(password, salt, 64);
+    if (keyBuf.length !== derivedBuf.length) return false;
+    return crypto.timingSafeEqual(keyBuf, derivedBuf);
+  } catch {
+    return false;
+  } finally {
+    scryptSemaphore.release();
   }
 }
 

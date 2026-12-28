@@ -18,6 +18,8 @@ export const db = new DatabaseSync(dbPath);
 
 db.exec(`
   PRAGMA journal_mode = WAL;
+  PRAGMA synchronous = NORMAL;
+  PRAGMA busy_timeout = 5000;
   PRAGMA foreign_keys = ON;
 
   CREATE TABLE IF NOT EXISTS users (
@@ -186,6 +188,37 @@ db.exec(`
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS registration_ips (
+    ip TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    phone TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS registration_attempts (
+    id TEXT PRIMARY KEY,
+    ip TEXT NOT NULL,
+    phone TEXT NOT NULL DEFAULT '',
+    prefix9 TEXT NOT NULL DEFAULT '',
+    prefix8 TEXT NOT NULL DEFAULT '',
+    outcome TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_reg_attempts_ip_time
+    ON registration_attempts(ip, created_at);
+  CREATE INDEX IF NOT EXISTS idx_reg_attempts_prefix9_time
+    ON registration_attempts(prefix9, created_at);
+  CREATE INDEX IF NOT EXISTS idx_reg_attempts_prefix8_time
+    ON registration_attempts(prefix8, created_at);
+
+  CREATE TABLE IF NOT EXISTS blocked_registrations (
+    key TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    blocked_at TEXT NOT NULL
   );
 `);
 

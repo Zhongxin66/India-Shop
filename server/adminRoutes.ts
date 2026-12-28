@@ -4,13 +4,20 @@ import path from 'node:path';
 import express from 'express';
 import {
   hashPassword,
+  hashPasswordAsync,
   requireAdmin,
   requireAdminOrStaff,
   signAdminToken,
   verifyFixedSecret,
   verifyPassword,
+  verifyPasswordAsync,
   type AdminRequest,
 } from './auth.ts';
+import { createAuthFailureTracker, createRateLimiter } from './security.ts';
+import {
+  listBlockedRegistrations,
+  unblockRegistrationKey,
+} from './registrationGuard.ts';
 import { db, uploadsDir } from './db.ts';
 import {
   CATEGORIES,
@@ -225,6 +232,28 @@ export function getCompanyBranding(): CompanyBranding {
 
 export const adminRouter = express.Router();
 
+const adminAuthLimiter = createRateLimiter({
+  name: 'admin-auth',
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 15,
+  maxKeys: 5000,
+  message: 'Too many admin sign-in attempts. Please wait a few minutes and try again.',
+});
+
+const adminUploadLimiter = createRateLimiter({
+  name: 'admin-upload',
+  windowMs: 10 * 60 * 1000,
+  maxRequests: 30,
+  maxKeys: 2000,
+  message: 'Too many upload or restore requests. Please wait a moment and try again.',
+});
+
+const adminLoginFailures = createAuthFailureTracker({
+  maxFailures: 6,
+  windowMs: 15 * 60 * 1000,
+  blockMs: 10 * 60 * 1000,
+});
+
 // Check whether Admin & Staff login are initialized
 adminRouter.get('/status', (_req, res) => {
   const envPass = getEnvAdminPasscode();
@@ -240,7 +269,7 @@ adminRouter.get('/status', (_req, res) => {
 });
 
 // One-time bootstrap admin passcode setup when ADMIN_PASSCODE is unset
-adminRouter.post('/setup', (req, res) => {
+adminRouter.post('/setup', adminAuthLimiter, async (req, res) => {
   const envPass = getEnvAdminPasscode();
   if (envPass) {
     res.status(403).json({
@@ -261,7 +290,12 @@ adminRouter.post('/setup', (req, res) => {
     return;
   }
 
-  const hash = hashPassword(passcode);
+  const hash = await hashPasswordAsync(passcode);
+  if (!hash) {
+    res.setHeader('Retry-After', '5');
+    res.status(503).json({ error: 'Server is busy. Please try again in a moment.' });
+    return;
+  }
   upsertAdminSetting('admin_passcode_hash', hash);
 
   res.status(201).json({
@@ -274,9 +308,13 @@ adminRouter.post('/setup', (req, res) => {
 });
 
 // Admin or Staff login (routes to 'admin' or 'staff' role based on passcode)
-adminRouter.post('/login', (req, res) => {
+adminRouter.post('/login', adminAuthLimiter, async (req, res) => {
+  if (adminLoginFailures.checkBlocked(req, res)) {
+    return;
+  }
+
   const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode.trim() : '';
-  if (!passcode) {
+  if (!passcode || passcode.length > 128) {
     res.status(400).json({ error: 'Please enter an admin or staff passcode.' });
     return;
   }
@@ -291,11 +329,18 @@ adminRouter.post('/login', (req, res) => {
     return;
   }
 
-  const isFullAdmin = envPass
+  const fullAdminResult = envPass
     ? verifyFixedSecret(passcode, envPass)
-    : verifyPassword(passcode, storedHash!);
+    : await verifyPasswordAsync(passcode, storedHash!);
 
-  if (isFullAdmin) {
+  if (fullAdminResult === 'busy') {
+    res.setHeader('Retry-After', '5');
+    res.status(503).json({ error: 'Server is busy. Please try again in a moment.' });
+    return;
+  }
+
+  if (fullAdminResult) {
+    adminLoginFailures.recordSuccess(req);
     res.json({
       token: signAdminToken('admin'),
       role: 'admin',
@@ -308,13 +353,20 @@ adminRouter.post('/login', (req, res) => {
 
   const envStaffPass = getEnvStaffPasscode();
   const storedStaffHash = getStoredStaffHash();
-  const isStaff = envStaffPass
+  const staffResult = envStaffPass
     ? verifyFixedSecret(passcode, envStaffPass)
     : storedStaffHash
-      ? verifyPassword(passcode, storedStaffHash)
+      ? await verifyPasswordAsync(passcode, storedStaffHash)
       : false;
 
-  if (isStaff) {
+  if (staffResult === 'busy') {
+    res.setHeader('Retry-After', '5');
+    res.status(503).json({ error: 'Server is busy. Please try again in a moment.' });
+    return;
+  }
+
+  if (staffResult) {
+    adminLoginFailures.recordSuccess(req);
     res.json({
       token: signAdminToken('staff'),
       role: 'staff',
@@ -325,6 +377,7 @@ adminRouter.post('/login', (req, res) => {
     return;
   }
 
+  adminLoginFailures.recordFailure(req);
   res.status(401).json({ error: 'Invalid passcode.' });
 });
 
@@ -337,6 +390,21 @@ adminRouter.get('/staff-config', requireAdmin, (_req, res) => {
     staffUsesEnvPasscode: Boolean(envStaffPass),
     allowSensitiveUserEdits: getStaffAllowSensitiveEdits(),
   });
+});
+
+// Full-Admin-only view and management of blocked spam IPs and phone prefixes
+adminRouter.get('/security/blocks', requireAdmin, (_req, res) => {
+  res.json({ blocks: listBlockedRegistrations() });
+});
+
+adminRouter.post('/security/unblock', requireAdmin, (req, res) => {
+  const key = typeof req.body?.key === 'string' ? req.body.key.trim() : '';
+  if (!key || key.length > 200) {
+    res.status(400).json({ error: 'Valid block key is required.' });
+    return;
+  }
+  const removed = unblockRegistrationKey(key);
+  res.json({ ok: true, removed });
 });
 
 adminRouter.put('/staff-config', requireAdmin, (req, res) => {
@@ -741,6 +809,7 @@ adminRouter.get('/products', (_req, res) => {
 // Product Management: upload & store product image file on backend
 adminRouter.post(
   '/products/upload-image',
+  adminUploadLimiter,
   express.json({ limit: '5mb' }),
   (req, res) => {
     const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl.trim() : '';
@@ -2156,7 +2225,12 @@ adminRouter.get('/cloud/export', requireAdmin, (_req, res) => {
 });
 
 // Restore permanent Cloud Firestore records into active server SQLite cache (Full Admin only)
-adminRouter.post('/cloud/restore', requireAdmin, (req, res) => {
+adminRouter.post(
+  '/cloud/restore',
+  requireAdmin,
+  adminUploadLimiter,
+  express.json({ limit: '15mb' }),
+  (req, res) => {
   const cloudUsers = Array.isArray(req.body?.users) ? req.body.users : [];
   const cloudPhoneUsers = Array.isArray(req.body?.phoneUsers) ? req.body.phoneUsers : [];
   const cloudAddresses = Array.isArray(req.body?.addresses) ? req.body.addresses : [];
@@ -2956,6 +3030,7 @@ adminRouter.get('/branding', requireAdmin, (_req: AdminRequest, res) => {
 adminRouter.post(
   '/branding/upload-logo',
   requireAdmin,
+  adminUploadLimiter,
   express.json({ limit: '5mb' }),
   (req: AdminRequest, res) => {
     const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl.trim() : '';
