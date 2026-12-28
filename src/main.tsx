@@ -7,7 +7,10 @@ import { FirebaseProvider } from './components/FirebaseProvider.tsx';
 import { BrandingProvider } from './lib/branding.tsx';
 import { LanguageProvider } from './lib/i18n.tsx';
 import { ThemeProvider } from './lib/theme.tsx';
+import { registerSW } from 'virtual:pwa-register';
 import './index.css';
+
+registerSW({ immediate: true });
 
 function isAdminLocation(): boolean {
   const path = window.location.pathname.toLowerCase();

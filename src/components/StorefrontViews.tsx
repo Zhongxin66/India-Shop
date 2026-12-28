@@ -31,6 +31,7 @@ import { useLanguage } from '../lib/i18n';
 import type { SelectedCategoryFilter, User } from '../types';
 import { KalaKartLotusLogo, ProductMedia } from './ArtisanalArtwork';
 import { LanguageSwitcher } from './LanguageSwitcher';
+import { PWAInstallButton } from './PWAInstallButton';
 import { ThemeToggle } from './ThemeToggle';
 
 function formatReviewCount(count: number): string {
@@ -179,6 +180,7 @@ export function HomeView({
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <LanguageSwitcher variant="hero" className="shrink-0" />
                 <ThemeToggle variant="hero" className="md:hidden" />
+                <PWAInstallButton variant="hero" className="md:hidden" />
               </div>
             </div>
 

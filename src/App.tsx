@@ -26,6 +26,7 @@ import {
 } from './lib/firestoreSync';
 import { useFirebase } from './components/FirebaseProvider';
 import { ThemeToggle } from './components/ThemeToggle';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { useBranding } from './lib/branding';
 import { useLanguage } from './lib/i18n';
 import { PRODUCTS, type Product } from './shared/catalog';
@@ -253,7 +254,9 @@ export default function App() {
       if (
         target &&
         (target.closest('[data-auth-panel="true"]') ||
-          target.closest('[data-language-switcher="true"]'))
+          target.closest('[data-language-switcher="true"]') ||
+          target.closest('[data-pwa-install="true"]') ||
+          target.closest('[data-theme-toggle="true"]'))
       ) {
         return;
       }
@@ -1056,8 +1059,9 @@ export default function App() {
             </button>
           </nav>
 
-          {/* Zone 3: Theme switch + Primary Action */}
+          {/* Zone 3: Install App + Theme switch + Primary Action */}
           <div className="flex items-center gap-2.5 shrink-0">
+            <PWAInstallButton variant="surface" />
             <ThemeToggle variant="surface" />
             {user ? (
               <button
@@ -1592,6 +1596,8 @@ export default function App() {
           {toast}
         </div>
       )}
+      {/* Offline Banner */}
+      <OfflineIndicator />
     </div>
   );
 }

@@ -2063,13 +2063,14 @@ async function startServer() {
   );
 
   if (!isProd) {
-    const disableHmr = process.env.DISABLE_HMR === 'true';
+    const enableHmr =
+      process.env.ENABLE_HMR === 'true' && process.env.DISABLE_HMR !== 'true';
     const viteReady = import('vite').then(({ createServer: createViteServer }) =>
       createViteServer({
         server: {
           middlewareMode: true,
-          hmr: !disableHmr,
-          ws: disableHmr ? false : undefined,
+          hmr: enableHmr,
+          ws: enableHmr ? undefined : false,
         },
         appType: 'spa',
       })
@@ -2078,6 +2079,78 @@ async function startServer() {
     app.use(async (req, res, next) => {
       try {
         const vite = await viteReady;
+        // Vite 8's dev client unconditionally calls transport.connect() in
+        // middleware mode even when hmr/ws are false, which throws
+        // "WebSocket closed without opened." when no HMR server is attached.
+        if (!enableHmr && req.method === 'GET' && req.path === '/@vite/client') {
+          delete req.headers['if-none-match'];
+          delete req.headers['if-modified-since'];
+          const origSetHeader = res.setHeader.bind(res);
+          const origWrite = res.write.bind(res);
+          const origEnd = res.end.bind(res);
+          const chunks: Buffer[] = [];
+          res.setHeader = ((name: string, value: number | string | readonly string[]) => {
+            const lower = name.toLowerCase();
+            if (lower === 'content-length' || lower === 'etag') {
+              return res;
+            }
+            return origSetHeader(name, value);
+          }) as typeof res.setHeader;
+          res.write = ((chunk: unknown, encoding?: unknown) => {
+            if (chunk) {
+              chunks.push(
+                Buffer.isBuffer(chunk)
+                  ? chunk
+                  : Buffer.from(
+                      String(chunk),
+                      typeof encoding === 'string' ? (encoding as BufferEncoding) : 'utf8'
+                    )
+              );
+            }
+            return true;
+          }) as typeof res.write;
+          res.end = ((chunk?: unknown, encodingOrCb?: unknown, maybeCb?: unknown) => {
+            if (chunk && typeof chunk !== 'function') {
+              chunks.push(
+                Buffer.isBuffer(chunk)
+                  ? chunk
+                  : Buffer.from(
+                      String(chunk),
+                      typeof encodingOrCb === 'string'
+                        ? (encodingOrCb as BufferEncoding)
+                        : 'utf8'
+                    )
+              );
+            }
+            res.setHeader = origSetHeader;
+            res.write = origWrite;
+            res.end = origEnd;
+            const cb =
+              typeof chunk === 'function'
+                ? chunk
+                : typeof encodingOrCb === 'function'
+                  ? encodingOrCb
+                  : typeof maybeCb === 'function'
+                    ? maybeCb
+                    : undefined;
+            if (res.statusCode === 304) {
+              return cb ? origEnd(cb as () => void) : origEnd();
+            }
+            const body = Buffer.concat(chunks).toString('utf8');
+            const patched = body
+              .replace(
+                'transport.connect(createHMRHandler(handleMessage));',
+                '/* HMR WebSocket disabled in middleware mode */'
+              )
+              .replace(
+                'else throw new SendBeforeConnectError("send was called before connect");',
+                'else return;'
+              );
+            const out = Buffer.from(patched, 'utf8');
+            origSetHeader('Content-Length', out.byteLength);
+            return cb ? origEnd(out, cb as () => void) : origEnd(out);
+          }) as typeof res.end;
+        }
         vite.middlewares(req, res, next);
       } catch (err) {
         next(err);
