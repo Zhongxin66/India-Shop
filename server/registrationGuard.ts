@@ -335,6 +335,77 @@ export function listBlockedRegistrations() {
   }>;
 }
 
+export function listRegistrationIps() {
+  return db
+    .prepare(
+      `SELECT ip, user_id, phone, created_at
+       FROM registration_ips
+       ORDER BY created_at DESC
+       LIMIT 500`
+    )
+    .all() as Array<{
+    ip: string;
+    user_id: string;
+    phone: string;
+    created_at: string;
+  }>;
+}
+
+export function upsertBlockedRegistration(entry: {
+  key: string;
+  kind: 'ip' | 'phone' | 'phone_prefix';
+  reason: string;
+  blockedAt: string;
+}): boolean {
+  const safeKey = entry.key.trim().slice(0, 200);
+  if (!safeKey) return false;
+  if (
+    entry.kind !== 'ip' &&
+    entry.kind !== 'phone' &&
+    entry.kind !== 'phone_prefix'
+  ) {
+    return false;
+  }
+  const existing = db
+    .prepare('SELECT key FROM blocked_registrations WHERE key = ?')
+    .get(safeKey) as { key: string } | undefined;
+  if (existing) return false;
+  db.prepare(
+    `INSERT INTO blocked_registrations (key, kind, reason, blocked_at)
+     VALUES (?, ?, ?, ?)`
+  ).run(
+    safeKey,
+    entry.kind,
+    entry.reason.trim().slice(0, 240),
+    entry.blockedAt.trim().slice(0, 40) || new Date().toISOString()
+  );
+  return true;
+}
+
+export function upsertRegistrationIp(entry: {
+  ip: string;
+  userId: string;
+  phone: string;
+  createdAt: string;
+}): boolean {
+  const safeIp = normalizeIpKey(entry.ip).slice(0, 80);
+  if (!safeIp || safeIp === 'unknown') return false;
+  const existing = db
+    .prepare('SELECT ip FROM registration_ips WHERE ip = ?')
+    .get(safeIp) as { ip: string } | undefined;
+  if (existing) return false;
+  db.prepare(
+    `INSERT INTO registration_ips (ip, user_id, phone, created_at)
+     VALUES (?, ?, ?, ?)`
+  ).run(
+    safeIp,
+    entry.userId.trim().slice(0, 128),
+    entry.phone.trim().slice(0, 20),
+    entry.createdAt.trim().slice(0, 40) || new Date().toISOString()
+  );
+  return true;
+}
+
 export function unblockRegistrationKey(key: string): boolean {
   const result = db
     .prepare('DELETE FROM blocked_registrations WHERE key = ?')

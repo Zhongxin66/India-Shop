@@ -15,8 +15,12 @@ import {
 } from './auth.ts';
 import { createAuthFailureTracker, createRateLimiter } from './security.ts';
 import {
+  blockRegistrationKey,
   listBlockedRegistrations,
+  listRegistrationIps,
   unblockRegistrationKey,
+  upsertBlockedRegistration,
+  upsertRegistrationIp,
 } from './registrationGuard.ts';
 import { db, uploadsDir } from './db.ts';
 import {
@@ -395,6 +399,20 @@ adminRouter.get('/staff-config', requireAdmin, (_req, res) => {
 // Full-Admin-only view and management of blocked spam IPs and phone prefixes
 adminRouter.get('/security/blocks', requireAdmin, (_req, res) => {
   res.json({ blocks: listBlockedRegistrations() });
+});
+
+adminRouter.post('/security/block', requireAdmin, (req, res) => {
+  const rawIp = typeof req.body?.ip === 'string' ? req.body.ip.trim() : '';
+  const reason =
+    typeof req.body?.reason === 'string' && req.body.reason.trim()
+      ? req.body.reason.trim().slice(0, 240)
+      : 'Manually blocked by admin';
+  if (!rawIp || rawIp.length > 80 || !/^[a-fA-F0-9:.]+$/.test(rawIp)) {
+    res.status(400).json({ error: 'Enter a valid IPv4 or IPv6 address.' });
+    return;
+  }
+  blockRegistrationKey('ip', rawIp, reason);
+  res.json({ ok: true, blocks: listBlockedRegistrations() });
 });
 
 adminRouter.post('/security/unblock', requireAdmin, (req, res) => {
@@ -2212,6 +2230,22 @@ adminRouter.get('/cloud/export', requireAdmin, (_req, res) => {
     }
   }
 
+  const blockedRegistrations = listBlockedRegistrations().map((b) => ({
+    key: b.key,
+    kind:
+      b.kind === 'phone' || b.kind === 'phone_prefix'
+        ? (b.kind as 'phone' | 'phone_prefix')
+        : ('ip' as const),
+    reason: b.reason,
+    blockedAt: b.blocked_at,
+  }));
+  const registrationIps = listRegistrationIps().map((r) => ({
+    ip: r.ip,
+    userId: r.user_id,
+    phone: r.phone,
+    createdAt: r.created_at,
+  }));
+
   res.json({
     phoneUsers,
     addresses,
@@ -2221,6 +2255,8 @@ adminRouter.get('/cloud/export', requireAdmin, (_req, res) => {
     withdrawalCodeHash: codeRow?.value ?? '',
     branding,
     uploadedMedia,
+    blockedRegistrations,
+    registrationIps,
   });
 });
 
@@ -2247,6 +2283,12 @@ adminRouter.post(
     | { companyName?: unknown; logoUrl?: unknown; logoDataUrl?: unknown }
     | undefined;
   const cloudMedia = Array.isArray(req.body?.uploadedMedia) ? req.body.uploadedMedia : [];
+  const cloudBlockedRegistrations = Array.isArray(req.body?.blockedRegistrations)
+    ? req.body.blockedRegistrations
+    : [];
+  const cloudRegistrationIps = Array.isArray(req.body?.registrationIps)
+    ? req.body.registrationIps
+    : [];
 
   const firebaseUidToLocalUserId = new Map<string, string>();
   const knownLocalUserIds = new Set<string>();
@@ -2257,6 +2299,8 @@ adminRouter.post(
   let restoredWithdrawals = 0;
   let restoredMedia = 0;
   let restoredBranding = false;
+  let restoredBlocks = 0;
+  let restoredRegistrationIps = 0;
 
   // 1. Restore uploaded media files first so logo & product image paths resolve immediately
   for (const m of cloudMedia) {
@@ -2783,6 +2827,30 @@ adminRouter.post(
     restoredWithdrawals += 1;
   }
 
+  // Restore anti-spam blocked IPs / phone prefixes and registered IPs from Cloud Firestore
+  for (const b of cloudBlockedRegistrations) {
+    const key = cleanText(b?.key, 200);
+    const kind =
+      b?.kind === 'phone' || b?.kind === 'phone_prefix' ? b.kind : 'ip';
+    const reason = cleanText(b?.reason, 240);
+    const blockedAt = cleanText(b?.blockedAt, 40) || new Date().toISOString();
+    if (!key) continue;
+    if (upsertBlockedRegistration({ key, kind, reason, blockedAt })) {
+      restoredBlocks += 1;
+    }
+  }
+
+  for (const r of cloudRegistrationIps) {
+    const ip = cleanText(r?.ip, 80);
+    const userId = cleanText(r?.userId, 128);
+    const phone = cleanText(r?.phone, 20);
+    const createdAt = cleanText(r?.createdAt, 40) || new Date().toISOString();
+    if (!ip || !userId) continue;
+    if (upsertRegistrationIp({ ip, userId, phone, createdAt })) {
+      restoredRegistrationIps += 1;
+    }
+  }
+
   res.json({
     restoredUsers,
     restoredAddresses,
@@ -2792,6 +2860,8 @@ adminRouter.post(
     restoredWithdrawals,
     restoredMedia,
     restoredBranding,
+    restoredBlocks,
+    restoredRegistrationIps,
   });
 });
 

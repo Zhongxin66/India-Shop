@@ -634,6 +634,18 @@ export const api = {
         contentType: 'image/png' | 'image/jpeg' | 'image/jpg' | 'image/webp' | 'image/gif';
         dataUrl: string;
       }>;
+      blockedRegistrations: Array<{
+        key: string;
+        kind: 'ip' | 'phone' | 'phone_prefix';
+        reason: string;
+        blockedAt: string;
+      }>;
+      registrationIps: Array<{
+        ip: string;
+        userId: string;
+        phone: string;
+        createdAt: string;
+      }>;
     }>('/api/admin/cloud/export', {}, true);
   },
 
@@ -648,6 +660,8 @@ export const api = {
     withdrawalCodeHash?: string;
     branding?: { companyName: string; logoUrl: string; logoDataUrl?: string };
     uploadedMedia?: unknown[];
+    blockedRegistrations?: unknown[];
+    registrationIps?: unknown[];
   }) {
     return apiRequest<{
       restoredUsers: number;
@@ -658,11 +672,54 @@ export const api = {
       restoredWithdrawals?: number;
       restoredMedia?: number;
       restoredBranding?: boolean;
+      restoredBlocks?: number;
+      restoredRegistrationIps?: number;
     }>(
       '/api/admin/cloud/restore',
       {
         method: 'POST',
         body: JSON.stringify(payload),
+      },
+      true
+    );
+  },
+
+  adminGetSecurityBlocks() {
+    return apiRequest<{
+      blocks: Array<{
+        key: string;
+        kind: string;
+        reason: string;
+        blocked_at: string;
+      }>;
+    }>('/api/admin/security/blocks', {}, true);
+  },
+
+  adminBlockIp(ip: string, reason?: string) {
+    return apiRequest<{
+      ok: boolean;
+      blocks: Array<{
+        key: string;
+        kind: string;
+        reason: string;
+        blocked_at: string;
+      }>;
+    }>(
+      '/api/admin/security/block',
+      {
+        method: 'POST',
+        body: JSON.stringify({ ip, reason }),
+      },
+      true
+    );
+  },
+
+  adminUnblockSecurityKey(key: string) {
+    return apiRequest<{ ok: boolean; removed: boolean }>(
+      '/api/admin/security/unblock',
+      {
+        method: 'POST',
+        body: JSON.stringify({ key }),
       },
       true
     );

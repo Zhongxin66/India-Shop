@@ -79,6 +79,10 @@ service cloud.firestore {
       return mime in ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif'];
     }
 
+    function isAllowedBlockKind(kind) {
+      return kind in ['ip', 'phone', 'phone_prefix'];
+    }
+
     // Entity Validation Blueprints
     function isValidUserCloudProfile(data, userId) {
       return data.keys().hasAll([
@@ -506,6 +510,28 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidBlockedRegistration(data, blockId) {
+      return data.keys().hasAll(['id', 'key', 'kind', 'reason', 'blockedAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'key', 'kind', 'reason', 'blockedAt', 'updatedAt']) &&
+        data.id is string && isValidId(data.id) && data.id == blockId &&
+        data.key is string && data.key.size() >= 1 && data.key.size() <= 200 &&
+        data.kind is string && isAllowedBlockKind(data.kind) &&
+        data.reason is string && data.reason.size() <= 240 &&
+        data.blockedAt is string && data.blockedAt.size() >= 1 && data.blockedAt.size() <= 40 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRegistrationIp(data, ipId) {
+      return data.keys().hasAll(['id', 'ip', 'userId', 'phone', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ip', 'userId', 'phone', 'createdAt', 'updatedAt']) &&
+        data.id is string && isValidId(data.id) && data.id == ipId &&
+        data.ip is string && data.ip.size() >= 1 && data.ip.size() <= 80 &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.phone is string && data.phone.size() <= 20 &&
+        data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 40 &&
+        data.updatedAt is timestamp;
+    }
+
     // Admin Membership Collection (managed outside client SDK writes)
     match /admins/{userId} {
       allow get: if isValidId(userId) && isAdmin();
@@ -612,6 +638,48 @@ service cloud.firestore {
         ]) &&
         isAdmin();
       allow delete: if isVerifiedUser() && isValidId(mediaId) && isAdmin();
+    }
+
+    // Admin-only Anti-Spam Blocked IPs & Phone Prefixes Backup
+    match /blockedRegistrations/{blockId} {
+      allow get: if isValidId(blockId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(blockId) &&
+        isValidBlockedRegistration(incoming(), blockId) &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isValidBlockedRegistration(incoming(), blockId) &&
+        isVerifiedUser() &&
+        isValidId(blockId) &&
+        incoming().id == existing().id &&
+        incoming().key == existing().key &&
+        incoming().blockedAt == existing().blockedAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['kind', 'reason', 'updatedAt']) &&
+        isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(blockId) && isAdmin();
+    }
+
+    // Admin-only Registered IPs Backup (one account per IP across restarts)
+    match /registrationIps/{ipId} {
+      allow get: if isValidId(ipId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(ipId) &&
+        isValidRegistrationIp(incoming(), ipId) &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isValidRegistrationIp(incoming(), ipId) &&
+        isVerifiedUser() &&
+        isValidId(ipId) &&
+        incoming().id == existing().id &&
+        incoming().ip == existing().ip &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['userId', 'phone', 'updatedAt']) &&
+        isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(ipId) && isAdmin();
     }
 
     // Catalog Products Collection (Public read for active catalog products; admin-only writes & wishlist-only reads)

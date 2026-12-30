@@ -840,6 +840,79 @@
         }
       },
       "required": ["mediaId", "filename", "contentType", "dataUrl", "updatedAt"]
+    },
+    "BlockedRegistration": {
+      "title": "BlockedRegistration",
+      "description": "Admin-only cloud backup of blocked spam IPs, phone numbers, and sequential phone prefixes",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["ip", "phone", "phone_prefix"]
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "blockedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "key", "kind", "reason", "blockedAt", "updatedAt"]
+    },
+    "RegistrationIp": {
+      "title": "RegistrationIp",
+      "description": "Admin-only cloud backup of registered account IPs enforcing one account per IP across restarts",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ip": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ip", "userId", "phone", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -898,6 +971,14 @@
     "/uploadedMedia/{mediaId}": {
       "schema": { "$ref": "#/entities/UploadedMediaAsset" },
       "description": "Admin-only backup of uploaded product and logo image assets"
+    },
+    "/blockedRegistrations/{blockId}": {
+      "schema": { "$ref": "#/entities/BlockedRegistration" },
+      "description": "Admin-only cloud backup of blocked spam IPs, phone numbers, and phone prefixes"
+    },
+    "/registrationIps/{ipId}": {
+      "schema": { "$ref": "#/entities/RegistrationIp" },
+      "description": "Admin-only cloud backup of registered IPs enforcing one account per IP"
     }
   }
 }

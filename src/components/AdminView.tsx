@@ -25,18 +25,23 @@ import {
 import { api, setAdminToken } from '../lib/api';
 import { useBranding } from '../lib/branding';
 import {
+  adminDeleteBlockedRegistrationFromFirestore,
   adminGetWithdrawalCodeHashFromFirestore,
+  adminListBlockedRegistrationsFromFirestore,
   adminListCloudProducts,
   adminListCloudUsers,
   adminListPhoneUsersFromFirestore,
+  adminListRegistrationIpsFromFirestore,
   adminListTrackingPhotosFromFirestore,
   adminListUploadedMediaFromFirestore,
   adminListUserAddresses,
   adminListUserCommissionHistory,
   adminListWithdrawalRequestsFromFirestore,
+  adminSaveBlockedRegistrationToFirestore,
   adminSaveBrandingToFirestore,
   adminSaveCommissionHistoryInFirestore,
   adminSavePhoneUserToFirestore,
+  adminSaveRegistrationIpToFirestore,
   adminSaveTrackingPhotoToFirestore,
   adminSaveUploadedMediaToFirestore,
   adminSaveWithdrawalCodeHashToFirestore,
@@ -221,6 +226,15 @@ export function AdminView({
   const [staffAllowSensitiveDraft, setStaffAllowSensitiveDraft] = useState(true);
   const [savingStaffConfig, setSavingStaffConfig] = useState(false);
 
+  // Anti-spam blocked IPs & prefixes state (Full Admin only, cloud-synced)
+  const [securityBlocks, setSecurityBlocks] = useState<
+    Array<{ key: string; kind: string; reason: string; blocked_at: string }>
+  >([]);
+  const [securityBlocksLoading, setSecurityBlocksLoading] = useState(false);
+  const [newBlockIp, setNewBlockIp] = useState('');
+  const [newBlockReason, setNewBlockReason] = useState('');
+  const [savingSecurityBlock, setSavingSecurityBlock] = useState(false);
+
   // Withdrawals state (Full Admin only)
   const [withdrawalCodeConfig, setWithdrawalCodeConfig] = useState<WithdrawalCodeConfig>({
     configured: false,
@@ -377,6 +391,71 @@ export function AdminView({
     }
   }
 
+  async function loadSecurityBlocks() {
+    setSecurityBlocksLoading(true);
+    try {
+      const res = await api.adminGetSecurityBlocks();
+      setSecurityBlocks(res.blocks);
+    } catch {
+      // keep current list on transient errors
+    } finally {
+      setSecurityBlocksLoading(false);
+    }
+  }
+
+  async function handleBlockIp(e: React.FormEvent) {
+    e.preventDefault();
+    const ip = newBlockIp.trim();
+    const reason = newBlockReason.trim() || 'Manually blocked by admin';
+    if (!ip) return;
+    setNotice(null);
+    setErrorBanner(null);
+    setSavingSecurityBlock(true);
+    try {
+      const res = await api.adminBlockIp(ip, reason);
+      setSecurityBlocks(res.blocks);
+      if (isCloudAdminConnected) {
+        const added = res.blocks.find((b) => b.key === `ip:${ip}`);
+        await adminSaveBlockedRegistrationToFirestore({
+          key: `ip:${ip}`,
+          kind: 'ip',
+          reason,
+          blockedAt: added?.blocked_at ?? new Date().toISOString(),
+        }).catch(() => {});
+      }
+      setNewBlockIp('');
+      setNewBlockReason('');
+      setNotice(
+        isCloudAdminConnected
+          ? `Blocked IP ${ip} and saved to Cloud Firestore.`
+          : `Blocked IP ${ip}. Connect Firebase Cloud to persist across restarts.`
+      );
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Could not block IP.');
+    } finally {
+      setSavingSecurityBlock(false);
+    }
+  }
+
+  async function handleUnblockKey(key: string) {
+    setNotice(null);
+    setErrorBanner(null);
+    try {
+      await api.adminUnblockSecurityKey(key);
+      if (isCloudAdminConnected) {
+        await adminDeleteBlockedRegistrationFromFirestore(key).catch(() => {});
+      }
+      setSecurityBlocks((prev) => prev.filter((b) => b.key !== key));
+      setNotice(
+        isCloudAdminConnected
+          ? `Unblocked ${key} from server and Cloud Firestore.`
+          : `Unblocked ${key}.`
+      );
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Could not unblock entry.');
+    }
+  }
+
   async function handleSaveStaffConfig(e: React.FormEvent) {
     e.preventDefault();
     setNotice(null);
@@ -477,6 +556,8 @@ export function AdminView({
         cloudWithdrawalCodeHash,
         cloudBranding,
         cloudMedia,
+        cloudBlocks,
+        cloudRegIps,
       ] = await Promise.all([
         adminListCloudUsers(),
         adminListPhoneUsersFromFirestore().catch(() => []),
@@ -486,6 +567,8 @@ export function AdminView({
         adminGetWithdrawalCodeHashFromFirestore().catch(() => ''),
         fetchPublicBrandingFromFirestore().catch(() => null),
         adminListUploadedMediaFromFirestore().catch(() => []),
+        adminListBlockedRegistrationsFromFirestore().catch(() => []),
+        adminListRegistrationIpsFromFirestore().catch(() => []),
       ]);
 
       const ownerIdsToFetch = new Set<string>();
@@ -517,6 +600,8 @@ export function AdminView({
         withdrawalCodeHash: cloudWithdrawalCodeHash || undefined,
         branding: cloudBranding || undefined,
         uploadedMedia: cloudMedia,
+        blockedRegistrations: cloudBlocks,
+        registrationIps: cloudRegIps,
       });
 
       const [exportData, localPhotosRes] = await Promise.all([
@@ -617,12 +702,27 @@ export function AdminView({
         }
       }
 
+      // Push any local blocked IPs/prefixes and registered IPs missing in Firestore
+      const cloudBlockKeys = new Set(cloudBlocks.map((b) => b.key));
+      for (const block of exportData.blockedRegistrations ?? []) {
+        if (!cloudBlockKeys.has(block.key)) {
+          await adminSaveBlockedRegistrationToFirestore(block).catch(() => {});
+        }
+      }
+      const cloudRegIpSet = new Set(cloudRegIps.map((r) => r.ip));
+      for (const regIp of exportData.registrationIps ?? []) {
+        if (!cloudRegIpSet.has(regIp.ip)) {
+          await adminSaveRegistrationIpToFirestore(regIp).catch(() => {});
+        }
+      }
+
       await Promise.all([
         loadUsers(userSearch, userSearchBy),
         loadProducts(),
         loadAddressesAndPhotos(addressSearch, addressSearchBy),
         loadCartOrders(cartOrderSearch, cartOrderSearchBy),
         loadWithdrawals(withdrawalSearch, withdrawalStatusFilter),
+        loadSecurityBlocks(),
         onCatalogUpdated(),
       ]);
 
@@ -635,6 +735,8 @@ export function AdminView({
         }
       }
 
+      const restoredBlockCount = restoreRes.restoredBlocks ?? 0;
+      const restoredIpCount = restoreRes.restoredRegistrationIps ?? 0;
       const totalRestored =
         restoreRes.restoredUsers +
         restoreRes.restoredAddresses +
@@ -643,11 +745,13 @@ export function AdminView({
         (restoreRes.restoredHistory ?? 0) +
         (restoreRes.restoredWithdrawals ?? 0) +
         (restoreRes.restoredMedia ?? 0) +
+        restoredBlockCount +
+        restoredIpCount +
         (restoreRes.restoredBranding ? 1 : 0);
       const summaryText =
         totalRestored > 0
-          ? `Restored ${restoreRes.restoredUsers} users, ${restoreRes.restoredAddresses} addresses, ${restoreRes.restoredProducts} products, ${restoreRes.restoredMedia ?? 0} photos, ${restoreRes.restoredWithdrawals ?? 0} withdrawals, and ${restoreRes.restoredHistory ?? 0} orders from Cloud Firestore.`
-          : `Cloud synced (${exportData.phoneUsers.length} users, ${exportData.products.length} products, ${exportData.uploadedMedia.length} photos, ${exportData.withdrawalRequests.length} withdrawals).`;
+          ? `Restored ${restoreRes.restoredUsers} users, ${restoreRes.restoredAddresses} addresses, ${restoreRes.restoredProducts} products, ${restoreRes.restoredMedia ?? 0} photos, ${restoreRes.restoredWithdrawals ?? 0} withdrawals, ${restoreRes.restoredHistory ?? 0} orders, ${restoredBlockCount} blocked entries, and ${restoredIpCount} registered IPs from Cloud Firestore.`
+          : `Cloud synced (${exportData.phoneUsers.length} users, ${exportData.products.length} products, ${exportData.uploadedMedia.length} photos, ${(exportData.blockedRegistrations ?? []).length} blocked IPs, ${(exportData.registrationIps ?? []).length} registered IPs).`;
       setCloudSummary(summaryText);
       if (!quiet || totalRestored > 0) {
         setNotice(summaryText);
@@ -1088,6 +1192,7 @@ export function AdminView({
       loadBrandingSettings();
     } else if (activeTab === 'staff') {
       loadStaffConfig();
+      loadSecurityBlocks();
     }
   }, [hasAdminSession, activeTab, adminRole]);
 
@@ -3917,6 +4022,88 @@ export function AdminView({
                 )}
               </div>
             </form>
+          )}
+        </div>
+      )}
+
+      {adminRole === 'admin' && activeTab === 'staff' && (
+        <div className="max-w-2xl bg-white rounded-2xl border border-[#E7DACB] p-5 sm:p-6 space-y-5 mt-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#EFE4D6] pb-4">
+            <div>
+              <h2 className="text-base font-bold text-[#1F1614]">
+                Anti-Spam &amp; Blocked IPs (Cloud Synced)
+              </h2>
+              <p className="text-xs text-[#76615A] mt-0.5">
+                Blocked spam IPs, sequential phone prefixes, and one-account-per-IP records back up to Cloud Firestore when you connect &amp; sync above.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadSecurityBlocks()}
+              disabled={securityBlocksLoading}
+              className="min-h-[38px] px-3 rounded-xl border border-[#DFD0C0] bg-[#FAF4EC] hover:bg-[#EFE4D6] text-xs font-semibold text-[#5A423B] inline-flex items-center gap-1.5 shrink-0 self-start transition-colors"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${securityBlocksLoading ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
+          </div>
+
+          <form onSubmit={handleBlockIp} className="grid sm:grid-cols-12 gap-2.5">
+            <input
+              type="text"
+              value={newBlockIp}
+              onChange={(e) => setNewBlockIp(e.target.value)}
+              placeholder="IP address to block (e.g. 203.0.113.5)"
+              required
+              className="sm:col-span-5 min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+            />
+            <input
+              type="text"
+              value={newBlockReason}
+              onChange={(e) => setNewBlockReason(e.target.value)}
+              placeholder="Reason (optional)"
+              className="sm:col-span-4 min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+            />
+            <button
+              type="submit"
+              disabled={savingSecurityBlock}
+              className="sm:col-span-3 min-h-[42px] px-4 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] disabled:opacity-60 text-white text-xs font-semibold transition-colors"
+            >
+              {savingSecurityBlock ? 'Blocking...' : 'Block IP'}
+            </button>
+          </form>
+
+          {securityBlocksLoading ? (
+            <p className="text-sm text-[#76615A] py-2">Loading blocked entries...</p>
+          ) : securityBlocks.length === 0 ? (
+            <div className="rounded-xl bg-[#FAF4EC] border border-[#E7DACB] p-4 text-xs text-[#76615A]">
+              No blocked IPs or phone prefixes yet.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {securityBlocks.map((entry) => (
+                <div
+                  key={entry.key}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl border border-[#E7DACB] bg-[#FCF9F5]"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs sm:text-sm font-mono font-semibold text-[#1F1614] truncate">
+                      {entry.key}
+                    </p>
+                    <p className="text-[11px] text-[#76615A] truncate">
+                      {entry.reason || 'Blocked for spam'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleUnblockKey(entry.key)}
+                    className="min-h-[36px] px-3 rounded-lg border border-[#F2C6C6] bg-[#FDF2F2] hover:bg-[#FBE4E4] text-xs font-semibold text-[#8A1C1C] shrink-0 self-start sm:self-auto transition-colors"
+                  >
+                    Unblock
+                  </button>
+                </div>
+              ))}
+            </div>
           )}
         </div>
       )}

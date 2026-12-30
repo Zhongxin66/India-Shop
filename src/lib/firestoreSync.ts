@@ -1661,3 +1661,152 @@ export async function adminListUploadedMediaFromFirestore(): Promise<
   }
 }
 
+export interface CloudBlockedRegistrationRecord {
+  key: string;
+  kind: 'ip' | 'phone' | 'phone_prefix';
+  reason: string;
+  blockedAt: string;
+}
+
+export interface CloudRegistrationIpRecord {
+  ip: string;
+  userId: string;
+  phone: string;
+  createdAt: string;
+}
+
+function buildSecurityDocId(rawKey: string): string {
+  const normalized = rawKey
+    .trim()
+    .replace(/^phone_prefix:/, 'prefix_')
+    .replace(/^phone:/, 'phone_')
+    .replace(/^ip:/, 'ip_')
+    .replace(/\+/g, 'p')
+    .replace(/[:.]/g, '_')
+    .replace(/[^a-zA-Z0-9_-]/g, '_');
+  return sanitizeDocId(normalized);
+}
+
+export async function adminSaveBlockedRegistrationToFirestore(
+  entry: CloudBlockedRegistrationRecord
+): Promise<void> {
+  const docId = buildSecurityDocId(entry.key);
+  const path = `blockedRegistrations/${docId}`;
+  const ref = doc(db, 'blockedRegistrations', docId);
+  const safeKind: CloudBlockedRegistrationRecord['kind'] =
+    entry.kind === 'phone' || entry.kind === 'phone_prefix' ? entry.kind : 'ip';
+  const payload = {
+    id: docId,
+    key: boundText(entry.key, 200, docId),
+    kind: safeKind,
+    reason: boundText(entry.reason, 240, ''),
+    blockedAt: boundText(entry.blockedAt, 40, new Date().toISOString()),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, payload);
+    } else {
+      await updateDoc(ref, {
+        kind: payload.kind,
+        reason: payload.reason,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function adminDeleteBlockedRegistrationFromFirestore(
+  key: string
+): Promise<void> {
+  const docId = buildSecurityDocId(key);
+  const path = `blockedRegistrations/${docId}`;
+  try {
+    await deleteDoc(doc(db, 'blockedRegistrations', docId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function adminListBlockedRegistrationsFromFirestore(): Promise<
+  CloudBlockedRegistrationRecord[]
+> {
+  const path = 'blockedRegistrations';
+  try {
+    const snap = await getDocs(query(collection(db, 'blockedRegistrations'), limit(200)));
+    return snap.docs.map((d) => {
+      const data = d.data();
+      const kind: CloudBlockedRegistrationRecord['kind'] =
+        data.kind === 'phone' || data.kind === 'phone_prefix' ? data.kind : 'ip';
+      return {
+        key: typeof data.key === 'string' ? data.key : d.id,
+        kind,
+        reason: typeof data.reason === 'string' ? data.reason : '',
+        blockedAt:
+          typeof data.blockedAt === 'string' && data.blockedAt
+            ? data.blockedAt
+            : new Date().toISOString(),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function adminSaveRegistrationIpToFirestore(
+  entry: CloudRegistrationIpRecord
+): Promise<void> {
+  const docId = buildSecurityDocId(`ip:${entry.ip}`);
+  const path = `registrationIps/${docId}`;
+  const ref = doc(db, 'registrationIps', docId);
+  const payload = {
+    id: docId,
+    ip: boundText(entry.ip, 80, docId),
+    userId: boundText(entry.userId, 128, 'unknown'),
+    phone: boundText(entry.phone, 20, ''),
+    createdAt: boundText(entry.createdAt, 40, new Date().toISOString()),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, payload);
+    } else {
+      await updateDoc(ref, {
+        userId: payload.userId,
+        phone: payload.phone,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function adminListRegistrationIpsFromFirestore(): Promise<
+  CloudRegistrationIpRecord[]
+> {
+  const path = 'registrationIps';
+  try {
+    const snap = await getDocs(query(collection(db, 'registrationIps'), limit(500)));
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        ip: typeof data.ip === 'string' ? data.ip : d.id,
+        userId: typeof data.userId === 'string' ? data.userId : '',
+        phone: typeof data.phone === 'string' ? data.phone : '',
+        createdAt:
+          typeof data.createdAt === 'string' && data.createdAt
+            ? data.createdAt
+            : new Date().toISOString(),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
