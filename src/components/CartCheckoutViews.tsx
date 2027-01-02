@@ -142,7 +142,7 @@ export function WishlistView({
                 type="button"
                 onClick={handleClearSearch}
                 aria-label={t.clearSearchBtn}
-                className="absolute right-2 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-[#76615A] hover:text-[#1F1614] rounded-xl"
+                className="absolute right-2 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center text-[#76615A] hover:text-[#1F1614] rounded-xl"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -167,7 +167,7 @@ export function WishlistView({
               <button
                 type="button"
                 onClick={handleClearSearch}
-                className="min-h-[38px] px-3.5 rounded-xl border border-[#DFD0C0] bg-white hover:bg-[#FAF4EC] text-xs font-semibold text-[#6B1A1E] transition-colors"
+                className="min-h-[44px] px-3.5 rounded-xl border border-[#DFD0C0] bg-white hover:bg-[#FAF4EC] text-xs font-semibold text-[#6B1A1E] transition-colors"
               >
                 {t.clearSearchBtn}
               </button>
@@ -433,7 +433,7 @@ export function CartView({
                         type="button"
                         onClick={() => onUpdateQuantity(product.id, 0)}
                         aria-label={`${t.removeBtn} ${loc.title}`}
-                        className="min-h-[38px] px-2.5 rounded-lg border border-[#F2C6C6] bg-[#FDF2F2]/70 hover:bg-[#FDF2F2] text-[#8E2A2A] inline-flex items-center gap-1.5 text-xs font-semibold shrink-0 transition-colors"
+                        className="min-h-[44px] px-2.5 rounded-lg border border-[#F2C6C6] bg-[#FDF2F2]/70 hover:bg-[#FDF2F2] text-[#8E2A2A] inline-flex items-center gap-1.5 text-xs font-semibold shrink-0 transition-colors"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         <span>{t.removeBtn}</span>
@@ -669,14 +669,14 @@ export function CommissionPackageModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="package-select-title"
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs overflow-y-auto flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs overflow-y-auto overscroll-contain flex items-start sm:items-center justify-center p-4 py-6"
     >
       <div className="relative w-full max-w-md max-h-[90dvh] overflow-y-auto my-auto bg-white rounded-3xl border border-[#E7DACB] p-5 sm:p-7 shadow-xl space-y-5">
         <button
           type="button"
           onClick={onClose}
           aria-label={t.close}
-          className="absolute top-4 right-4 min-w-[40px] min-h-[40px] rounded-full bg-[#F3E9DC] hover:bg-[#E7DACB] flex items-center justify-center text-[#1F1614] transition-colors"
+          className="absolute top-4 right-4 min-w-[44px] min-h-[44px] rounded-full bg-[#F3E9DC] hover:bg-[#E7DACB] flex items-center justify-center text-[#1F1614] transition-colors"
         >
           <X className="w-4 h-4" />
         </button>
@@ -860,14 +860,14 @@ export function OrderCountdownModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="order-countdown-title"
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs overflow-y-auto flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs overflow-y-auto overscroll-contain flex items-start sm:items-center justify-center p-4 py-6"
     >
       <div className="relative w-full max-w-md max-h-[90dvh] overflow-y-auto my-auto bg-white rounded-3xl border border-[#E7DACB] p-5 sm:p-8 shadow-xl space-y-5 sm:space-y-6">
         <button
           type="button"
           onClick={onClose}
           aria-label={t.close}
-          className="absolute top-4 right-4 min-w-[40px] min-h-[40px] rounded-full bg-[#F3E9DC] hover:bg-[#E7DACB] flex items-center justify-center text-[#1F1614] transition-colors"
+          className="absolute top-4 right-4 min-w-[44px] min-h-[44px] rounded-full bg-[#F3E9DC] hover:bg-[#E7DACB] flex items-center justify-center text-[#1F1614] transition-colors"
         >
           <X className="w-4 h-4" />
         </button>
@@ -1144,7 +1144,7 @@ export function CheckoutView({
               <button
                 type="button"
                 onClick={() => setEditingAddress((prev) => !prev)}
-                className="inline-flex items-center gap-1 min-h-[40px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FAF4EC] hover:bg-[#EFE4D6] text-xs font-semibold text-[#6B1A1E] transition-colors"
+                className="inline-flex items-center gap-1 min-h-[44px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FAF4EC] hover:bg-[#EFE4D6] text-xs font-semibold text-[#6B1A1E] transition-colors"
               >
                 <span>{editingAddress ? t.close : t.change}</span>
                 <ChevronRight className="w-3.5 h-3.5" />
@@ -1216,14 +1216,14 @@ export function CheckoutView({
                       value={recipientName}
                       onChange={(e) => setRecipientName(e.target.value)}
                       placeholder={t.recipientFullNamePlaceholder}
-                      className="min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                      className="min-h-[44px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
                     />
                     <input
                       type="text"
                       value={addressLabel}
                       onChange={(e) => setAddressLabel(e.target.value)}
                       placeholder={t.labelHomeStudioPlaceholder}
-                      className="min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                      className="min-h-[44px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
                     />
                   </div>
                   <input
@@ -1232,7 +1232,7 @@ export function CheckoutView({
                     value={street}
                     onChange={(e) => setStreet(e.target.value)}
                     placeholder={t.streetAddressPlaceholder}
-                    className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
                   />
                   <div className="grid sm:grid-cols-3 gap-3">
                     <input
@@ -1241,7 +1241,7 @@ export function CheckoutView({
                       value={city}
                       onChange={(e) => setCity(e.target.value)}
                       placeholder={t.cityPlaceholder}
-                      className="min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                      className="min-h-[44px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
                     />
                     <input
                       type="text"
@@ -1249,20 +1249,20 @@ export function CheckoutView({
                       value={postalCode}
                       onChange={(e) => setPostalCode(e.target.value)}
                       placeholder={t.postalCodePlaceholder}
-                      className="min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                      className="min-h-[44px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
                     />
                     <input
                       type="tel"
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
                       placeholder={t.phoneNumberPlaceholder}
-                      className="min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                      className="min-h-[44px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
                     />
                   </div>
                   <button
                     type="submit"
                     disabled={savingAddress}
-                    className="min-h-[42px] px-5 rounded-xl bg-[#6B1A1E] text-white text-xs font-semibold hover:bg-[#541216] transition-colors"
+                    className="min-h-[44px] px-5 rounded-xl bg-[#6B1A1E] text-white text-xs font-semibold hover:bg-[#541216] transition-colors"
                   >
                     {savingAddress ? t.saving : t.saveAndUseAddress}
                   </button>
@@ -1281,7 +1281,7 @@ export function CheckoutView({
               <button
                 type="button"
                 onClick={() => setEditingPayment((prev) => !prev)}
-                className="inline-flex items-center gap-1 min-h-[40px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FAF4EC] hover:bg-[#EFE4D6] text-xs font-semibold text-[#6B1A1E] transition-colors"
+                className="inline-flex items-center gap-1 min-h-[44px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FAF4EC] hover:bg-[#EFE4D6] text-xs font-semibold text-[#6B1A1E] transition-colors"
               >
                 <span>{editingPayment ? t.done : t.change}</span>
                 <ChevronRight className="w-3.5 h-3.5" />

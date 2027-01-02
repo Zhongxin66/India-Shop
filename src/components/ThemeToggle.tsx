@@ -45,7 +45,7 @@ export function ThemeToggle({
       aria-pressed={isDark}
       aria-label={ariaLabel}
       title={ariaLabel}
-      className={`min-h-[38px] sm:min-h-[40px] px-3 rounded-xl inline-flex items-center justify-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${variantClass} ${className}`}
+      className={`min-h-[42px] sm:min-h-[40px] px-3.5 rounded-xl inline-flex items-center justify-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${variantClass} ${className}`}
     >
       {isDark ? (
         <Sun className="w-4 h-4 text-[#E6A82E] shrink-0" />

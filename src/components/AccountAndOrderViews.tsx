@@ -193,7 +193,7 @@ function DeliveryTrackingMapCard({
         <button
           type="button"
           onClick={() => downloadTrackingPhotoPng(activePhoto)}
-          className="min-h-[38px] px-3.5 rounded-xl border border-[#DFD0C0] hover:bg-[#FAF4EC] text-xs font-semibold text-[#6B1A1E] inline-flex items-center gap-1.5"
+          className="min-h-[44px] px-3.5 rounded-xl border border-[#DFD0C0] hover:bg-[#FAF4EC] text-xs font-semibold text-[#6B1A1E] inline-flex items-center gap-1.5"
         >
           <Download className="w-3.5 h-3.5" />
           <span>{t.downloadDeliveryPhoto}</span>
@@ -1392,7 +1392,7 @@ export function ProfileView({
                       onChangeSubView('tracking-delivery');
                       void runDeliveryLookup(code);
                     }}
-                    className="min-h-[42px] px-3.5 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-colors"
+                    className="min-h-[44px] px-3.5 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-colors"
                   >
                     <Truck className="w-3.5 h-3.5" />
                     <span>{t.traceMyDelivery}</span>
@@ -1402,7 +1402,7 @@ export function ProfileView({
                   <button
                     type="button"
                     onClick={() => onSetDefaultAddress(addr.id)}
-                    className="min-h-[42px] px-3.5 rounded-xl border border-[#CBB6A0] bg-[#FAF4EC]/60 hover:bg-[#FAF4EC] text-xs font-semibold text-[#5A423B] transition-colors"
+                    className="min-h-[44px] px-3.5 rounded-xl border border-[#CBB6A0] bg-[#FAF4EC]/60 hover:bg-[#FAF4EC] text-xs font-semibold text-[#5A423B] transition-colors"
                   >
                     {t.setDefault}
                   </button>
@@ -1411,7 +1411,7 @@ export function ProfileView({
                   type="button"
                   onClick={() => onDeleteAddress(addr.id)}
                   aria-label={t.deleteBtn}
-                  className="min-h-[42px] px-3 rounded-xl border border-[#F2C6C6] bg-[#FDF2F2]/70 hover:bg-[#FDF2F2] text-[#8A1C1C] inline-flex items-center gap-1.5 text-xs font-semibold transition-colors"
+                  className="min-h-[44px] px-3 rounded-xl border border-[#F2C6C6] bg-[#FDF2F2]/70 hover:bg-[#FDF2F2] text-[#8A1C1C] inline-flex items-center gap-1.5 text-xs font-semibold transition-colors"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>{t.deleteBtn}</span>
@@ -1432,14 +1432,14 @@ export function ProfileView({
                 value={newRecipient}
                 onChange={(e) => setNewRecipient(e.target.value)}
                 placeholder={t.recipientNamePlaceholder}
-                className="min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                className="min-h-[44px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
               />
               <input
                 type="text"
                 value={newLabel}
                 onChange={(e) => setNewLabel(e.target.value)}
                 placeholder={t.labelHomeOfficePlaceholder}
-                className="min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                className="min-h-[44px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
               />
             </div>
             <input
@@ -1448,7 +1448,7 @@ export function ProfileView({
               value={newStreet}
               onChange={(e) => setNewStreet(e.target.value)}
               placeholder={t.streetPlaceholder}
-              className="w-full min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+              className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
             />
             <div className="grid sm:grid-cols-3 gap-3">
               <input
@@ -1457,7 +1457,7 @@ export function ProfileView({
                 value={newCity}
                 onChange={(e) => setNewCity(e.target.value)}
                 placeholder={t.cityShortPlaceholder}
-                className="min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                className="min-h-[44px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
               />
               <input
                 type="text"
@@ -1465,14 +1465,14 @@ export function ProfileView({
                 value={newPostal}
                 onChange={(e) => setNewPostal(e.target.value)}
                 placeholder={t.postalShortPlaceholder}
-                className="min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                className="min-h-[44px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
               />
               <input
                 type="tel"
                 value={newPhone}
                 onChange={(e) => setNewPhone(e.target.value)}
                 placeholder={t.phoneShortPlaceholder}
-                className="min-h-[42px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
+                className="min-h-[44px] px-3.5 rounded-xl border border-[#DFD0C0] bg-[#FCF9F5] text-sm"
               />
             </div>
             <button
@@ -1664,7 +1664,7 @@ export function ProfileView({
                     type="button"
                     onClick={() => setShowWithdrawCode((prev) => !prev)}
                     aria-label={showWithdrawCode ? 'Hide withdrawal code' : 'Show withdrawal code'}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 min-w-[34px] min-h-[34px] rounded-lg hover:bg-[#EFE4D6] flex items-center justify-center text-[#76615A]"
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] rounded-lg hover:bg-[#EFE4D6] flex items-center justify-center text-[#76615A]"
                   >
                     {showWithdrawCode ? (
                       <EyeOff className="w-4 h-4" />
@@ -1699,7 +1699,7 @@ export function ProfileView({
                 type="button"
                 disabled={loadingWithdrawals}
                 onClick={() => void loadMyWithdrawals()}
-                className="min-h-[40px] px-3.5 rounded-xl border border-[#DFD0C0] hover:bg-[#FAF4EC] text-xs font-semibold text-[#6B1A1E] inline-flex items-center gap-1.5 transition-colors"
+                className="min-h-[44px] px-3.5 rounded-xl border border-[#DFD0C0] hover:bg-[#FAF4EC] text-xs font-semibold text-[#6B1A1E] inline-flex items-center gap-1.5 transition-colors"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loadingWithdrawals ? 'animate-spin' : ''}`} />
                 <span>{t.refreshDeliveryStatus}</span>
@@ -1794,7 +1794,7 @@ export function ProfileView({
                       void loadMyLatestDelivery();
                     }
                   }}
-                  className="min-h-[40px] px-3.5 rounded-xl border border-[#DFD0C0] hover:bg-[#FAF4EC] text-xs font-semibold text-[#6B1A1E] inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                  className="min-h-[44px] px-3.5 rounded-xl border border-[#DFD0C0] hover:bg-[#FAF4EC] text-xs font-semibold text-[#6B1A1E] inline-flex items-center gap-1.5 shrink-0 transition-colors"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${searchingDelivery ? 'animate-spin' : ''}`} />
                   <span>{t.refreshDeliveryStatus}</span>
@@ -1832,7 +1832,7 @@ export function ProfileView({
                           setDeliverySearchError(null);
                         }}
                         aria-label={t.clearSearchBtn}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 min-w-[32px] min-h-[32px] rounded-lg hover:bg-[#EFE4D6] flex items-center justify-center text-[#76615A]"
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] rounded-lg hover:bg-[#EFE4D6] flex items-center justify-center text-[#76615A]"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -1915,7 +1915,7 @@ export function ProfileView({
                   <button
                     type="button"
                     onClick={() => onOpenOrderTrack(matchedOrder)}
-                    className="min-h-[40px] px-4 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-xs font-semibold"
+                    className="min-h-[44px] px-4 rounded-xl bg-[#6B1A1E] hover:bg-[#541216] text-white text-xs font-semibold"
                   >
                     {t.trackOrderTitle}
                   </button>

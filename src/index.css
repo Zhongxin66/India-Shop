@@ -20,12 +20,65 @@
     background-color: #FAF4EC;
     color: #1F1614;
     scroll-behavior: smooth;
+    overflow-x: clip;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    touch-action: manipulation;
+    overscroll-behavior-x: none;
+  }
+
+  body {
+    overflow-x: clip;
+    min-height: 100dvh;
+    overscroll-behavior-x: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  [role="button"],
+  a[href],
+  summary {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
   }
 
   button:not(:disabled),
   [role="button"]:not([aria-disabled="true"]),
   a[href] {
     cursor: pointer;
+    transition-property: scale, transform, background-color, border-color, color, opacity, box-shadow;
+    transition-duration: 140ms;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  button:not(:disabled):active,
+  [role="button"]:not([aria-disabled="true"]):active {
+    scale: 0.97;
+  }
+
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
+    scroll-margin-top: 96px;
+    scroll-margin-bottom: 120px;
+  }
+
+  @media (max-width: 1024px), (hover: none) and (pointer: coarse) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+    select,
+    textarea {
+      font-size: 16px !important;
+      line-height: 1.4;
+    }
+  }
+
+  @supports (-webkit-touch-callout: none) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
   }
 }
 

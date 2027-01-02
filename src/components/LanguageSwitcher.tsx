@@ -50,7 +50,7 @@ export function LanguageSwitcher({
               type="button"
               aria-pressed={active}
               onClick={() => setLang(option.id)}
-              className={`min-h-[34px] sm:min-h-[36px] px-2.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-colors ${
+              className={`min-h-[40px] sm:min-h-[38px] px-3 sm:px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
                 active
                   ? isHero
                     ? 'bg-[#E6A82E] text-[#2C1B19] shadow-xs'

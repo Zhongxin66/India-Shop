@@ -349,7 +349,7 @@ export function AuthPanel({
             setError(null);
             setInfoNotice(null);
           }}
-          className={`min-h-[42px] rounded-lg text-sm font-semibold transition-colors whitespace-nowrap ${
+          className={`min-h-[44px] rounded-lg text-sm font-semibold transition-colors whitespace-nowrap ${
             mode === 'login'
               ? 'bg-white text-[#6B1A1E] shadow-xs'
               : 'text-[#76615A] hover:text-[#1F1614]'
@@ -364,7 +364,7 @@ export function AuthPanel({
             setError(null);
             setInfoNotice(null);
           }}
-          className={`min-h-[42px] rounded-lg text-sm font-semibold transition-colors whitespace-nowrap ${
+          className={`min-h-[44px] rounded-lg text-sm font-semibold transition-colors whitespace-nowrap ${
             mode === 'register'
               ? 'bg-white text-[#6B1A1E] shadow-xs'
               : 'text-[#76615A] hover:text-[#1F1614]'
@@ -522,7 +522,7 @@ export function AuthPanel({
               type="button"
               onClick={() => setShowPassword((prev) => !prev)}
               aria-label={showPassword ? 'Hide password' : 'Show password'}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-[#76615A] hover:text-[#1F1614] rounded-lg"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center text-[#76615A] hover:text-[#1F1614] rounded-lg"
             >
               {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
             </button>

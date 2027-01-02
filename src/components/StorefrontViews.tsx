@@ -243,7 +243,7 @@ export function HomeView({
                 type="button"
                 onClick={handlePrevHeroSlide}
                 aria-label={t.previousSlide}
-                className="min-w-[40px] min-h-[40px] rounded-full bg-[#1F0709]/65 hover:bg-[#1F0709]/85 border border-white/20 text-white flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6A82E]"
+                className="min-w-[44px] min-h-[44px] rounded-full bg-[#1F0709]/65 hover:bg-[#1F0709]/85 border border-white/20 text-white flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6A82E]"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
@@ -251,7 +251,7 @@ export function HomeView({
                 type="button"
                 onClick={handleNextHeroSlide}
                 aria-label={t.nextSlide}
-                className="min-w-[40px] min-h-[40px] rounded-full bg-[#1F0709]/65 hover:bg-[#1F0709]/85 border border-white/20 text-white flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6A82E]"
+                className="min-w-[44px] min-h-[44px] rounded-full bg-[#1F0709]/65 hover:bg-[#1F0709]/85 border border-white/20 text-white flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6A82E]"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
@@ -320,7 +320,7 @@ export function HomeView({
               type="button"
               onClick={() => onSearchChange('')}
               aria-label={t.clearSearch}
-              className="absolute right-2 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-[#76615A] hover:text-[#1F1614] rounded-xl"
+              className="absolute right-2 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center text-[#76615A] hover:text-[#1F1614] rounded-xl"
             >
               <X className="w-4 h-4" />
             </button>
@@ -335,7 +335,7 @@ export function HomeView({
           <button
             type="button"
             onClick={onOpenCategories}
-            className="inline-flex items-center gap-1 min-h-[40px] px-3.5 rounded-xl border border-[#DFD0C0] bg-white hover:bg-[#FAF4EC] text-xs sm:text-sm font-semibold text-[#6B1A1E] transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 min-h-[44px] px-3.5 rounded-xl border border-[#DFD0C0] bg-white hover:bg-[#FAF4EC] text-xs sm:text-sm font-semibold text-[#6B1A1E] transition-colors whitespace-nowrap shrink-0"
           >
             <span>{t.seeAll}</span>
             <ChevronRight className="w-4 h-4" />
@@ -402,7 +402,7 @@ export function HomeView({
                   onSelectCategory('All');
                   onSearchChange('');
                 }}
-                className="min-h-[38px] px-3 rounded-xl border border-[#DFD0C0] bg-white hover:bg-[#FAF4EC] text-xs font-semibold text-[#6B1A1E] transition-colors whitespace-nowrap shrink-0"
+                className="min-h-[44px] px-3 rounded-xl border border-[#DFD0C0] bg-white hover:bg-[#FAF4EC] text-xs font-semibold text-[#6B1A1E] transition-colors whitespace-nowrap shrink-0"
               >
                 {t.resetFilter}
               </button>
@@ -412,7 +412,7 @@ export function HomeView({
             <button
               type="button"
               onClick={onOpenCategories}
-              className="inline-flex items-center gap-1 min-h-[40px] px-3.5 rounded-xl border border-[#DFD0C0] bg-white hover:bg-[#FAF4EC] text-xs sm:text-sm font-semibold text-[#6B1A1E] transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 min-h-[44px] px-3.5 rounded-xl border border-[#DFD0C0] bg-white hover:bg-[#FAF4EC] text-xs sm:text-sm font-semibold text-[#6B1A1E] transition-colors whitespace-nowrap shrink-0"
             >
               <span>{t.seeAll}</span>
               <ChevronRight className="w-4 h-4" />
@@ -467,7 +467,7 @@ export function HomeView({
                       type="button"
                       onClick={() => onToggleWishlist(product.id)}
                       aria-label={loc.title}
-                      className="absolute top-2.5 right-2.5 min-w-[40px] min-h-[40px] rounded-full bg-white/90 hover:bg-white shadow-xs flex items-center justify-center transition-colors"
+                      className="absolute top-2.5 right-2.5 min-w-[44px] min-h-[44px] rounded-full bg-white/90 hover:bg-white shadow-xs flex items-center justify-center transition-colors"
                     >
                       <Heart
                         className={`w-4 h-4 ${
@@ -776,7 +776,7 @@ export function CategoriesView({
                     type="button"
                     onClick={() => onToggleWishlist(product.id)}
                     aria-label={loc.title}
-                    className="absolute top-3 right-3 min-w-[40px] min-h-[40px] rounded-full bg-white/95 hover:bg-white shadow-xs flex items-center justify-center transition-colors"
+                    className="absolute top-3 right-3 min-w-[44px] min-h-[44px] rounded-full bg-white/95 hover:bg-white shadow-xs flex items-center justify-center transition-colors"
                   >
                     <Heart
                       className={`w-4 h-4 ${

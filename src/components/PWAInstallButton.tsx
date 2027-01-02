@@ -33,7 +33,7 @@ export function PWAInstallButton({
         type="button"
         data-pwa-install="true"
         onClick={() => void install()}
-        className={`min-h-[38px] sm:min-h-[40px] px-3 rounded-xl inline-flex items-center justify-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${variantClass} ${className}`}
+        className={`min-h-[42px] sm:min-h-[40px] px-3.5 rounded-xl inline-flex items-center justify-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${variantClass} ${className}`}
       >
         <Download className="w-4 h-4 shrink-0" />
         <span>{label}</span>
@@ -48,7 +48,7 @@ export function PWAInstallButton({
           type="button"
           data-pwa-install="true"
           onClick={() => setShowIOSGuide(true)}
-          className={`min-h-[38px] sm:min-h-[40px] px-3 rounded-xl inline-flex items-center justify-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${variantClass} ${className}`}
+          className={`min-h-[42px] sm:min-h-[40px] px-3.5 rounded-xl inline-flex items-center justify-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${variantClass} ${className}`}
         >
           <Download className="w-4 h-4 shrink-0" />
           <span>{label}</span>
@@ -72,7 +72,7 @@ export function PWAInstallButton({
                   type="button"
                   onClick={() => setShowIOSGuide(false)}
                   aria-label="Close"
-                  className="min-w-[36px] min-h-[36px] rounded-xl hover:bg-[#FAF4EC] flex items-center justify-center text-[#5A423B]"
+                  className="min-w-[44px] min-h-[44px] rounded-xl hover:bg-[#FAF4EC] flex items-center justify-center text-[#5A423B]"
                 >
                   <X className="w-4 h-4" />
                 </button>

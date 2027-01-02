@@ -1089,7 +1089,7 @@ export default function App() {
       </header>
 
       {/* Main Content Container */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-4 sm:pt-6 pb-24 md:pb-12">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-4 sm:pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-12">
         {view === 'home' && (
           <HomeView
             products={products}
@@ -1251,7 +1251,7 @@ export default function App() {
       {/* Mobile Fixed Bottom Tab Bar matching mockup (Home, Categories, Cart, Wishlist, Profile) */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E7DACB]"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E7DACB] pb-[env(safe-area-inset-bottom)]"
       >
         <div className="grid grid-cols-5 h-16 items-center">
           <button
@@ -1330,7 +1330,7 @@ export default function App() {
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs overflow-y-auto flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs overflow-y-auto overscroll-contain flex items-start sm:items-center justify-center p-4 py-6"
         >
           <div className="relative w-full max-w-md my-auto">
             <button
@@ -1340,7 +1340,7 @@ export default function App() {
                 setPendingCheckoutAfterAuth(false);
               }}
               aria-label="Close sign in dialog"
-              className="absolute top-3 right-3 z-10 min-w-[40px] min-h-[40px] rounded-full bg-[#F3E9DC] hover:bg-[#E7DACB] flex items-center justify-center text-[#1F1614]"
+              className="absolute top-3 right-3 z-10 min-w-[44px] min-h-[44px] rounded-full bg-[#F3E9DC] hover:bg-[#E7DACB] flex items-center justify-center text-[#1F1614]"
             >
               <X className="w-4 h-4" />
             </button>
@@ -1533,7 +1533,7 @@ export default function App() {
           aria-modal="true"
           aria-labelledby="frozen-account-title"
           aria-describedby="frozen-account-desc"
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs overflow-y-auto flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs overflow-y-auto overscroll-contain flex items-start sm:items-center justify-center p-4 py-6"
         >
           <div
             key={frozenAttentionTick}
@@ -1591,7 +1591,7 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] px-4 sm:px-5 py-2.5 rounded-2xl sm:rounded-full bg-[#2C1B19] text-white text-xs sm:text-sm font-medium shadow-lg text-center leading-snug"
+          className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] md:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] px-4 sm:px-5 py-2.5 rounded-2xl sm:rounded-full bg-[#2C1B19] text-white text-xs sm:text-sm font-medium shadow-lg text-center leading-snug"
         >
           {toast}
         </div>
