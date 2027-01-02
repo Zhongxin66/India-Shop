@@ -13,7 +13,7 @@ import {
   where,
 } from 'firebase/firestore';
 import firebaseBlueprint from '../../firebase-blueprint.json';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import type { CategoryId, Product, SvgArtKey } from '../shared/catalog';
 import type { CommissionPackageId } from '../shared/commission';
 import { isSyntheticPhoneEmail } from '../shared/firebasePhoneAuth';
@@ -27,6 +27,16 @@ import type {
   User,
   WishlistEntry,
 } from '../types';
+
+const ADMIN_GOOGLE_EMAIL = 'longliza199@gmail.com';
+
+function isVerifiedAdminSession(): boolean {
+  const current = auth.currentUser;
+  if (!current || !current.emailVerified) {
+    return false;
+  }
+  return (current.email ?? '').trim().toLowerCase() === ADMIN_GOOGLE_EMAIL;
+}
 
 const ID_PATTERN = new RegExp(
   firebaseBlueprint.entities.UserCloudProfile.properties.uid.pattern
@@ -99,6 +109,9 @@ export async function syncUserProfileToFirestore(
     email?: string;
   }
 ): Promise<void> {
+  if (!isVerifiedAdminSession()) {
+    return;
+  }
   const safeUid = sanitizeDocId(uid);
   const path = `users/${safeUid}`;
   const ref = doc(db, 'users', safeUid);
@@ -162,6 +175,9 @@ export async function syncAddressToFirestore(
   uid: string,
   address: Address
 ): Promise<void> {
+  if (!isVerifiedAdminSession()) {
+    return;
+  }
   const safeUid = sanitizeDocId(uid);
   const safeAddressId = sanitizeDocId(address.id);
   const path = `users/${safeUid}/addresses/${safeAddressId}`;
@@ -235,6 +251,9 @@ export async function deleteAddressFromFirestore(
   uid: string,
   addressId: string
 ): Promise<void> {
+  if (!isVerifiedAdminSession()) {
+    return;
+  }
   const safeUid = sanitizeDocId(uid);
   const safeAddressId = sanitizeDocId(addressId);
   const path = `users/${safeUid}/addresses/${safeAddressId}`;
@@ -250,6 +269,9 @@ export async function syncWishlistItemToFirestore(
   productId: string,
   wishlisted: boolean
 ): Promise<void> {
+  if (!isVerifiedAdminSession()) {
+    return;
+  }
   const safeUid = sanitizeDocId(uid);
   const safeProductId = sanitizeDocId(productId);
   const path = `users/${safeUid}/wishlist/${safeProductId}`;
@@ -282,6 +304,9 @@ export async function syncCartItemToFirestore(
   productId: string,
   quantity: number
 ): Promise<void> {
+  if (!isVerifiedAdminSession()) {
+    return;
+  }
   const safeUid = sanitizeDocId(uid);
   const safeProductId = sanitizeDocId(productId);
   const path = `users/${safeUid}/cart/${safeProductId}`;
@@ -318,6 +343,9 @@ export async function syncCartItemToFirestore(
 }
 
 export async function clearCartInFirestore(uid: string): Promise<void> {
+  if (!isVerifiedAdminSession()) {
+    return;
+  }
   const safeUid = sanitizeDocId(uid);
   const path = `users/${safeUid}/cart`;
   try {
@@ -335,6 +363,9 @@ export async function clearCartInFirestore(uid: string): Promise<void> {
 }
 
 export async function syncOrderToFirestore(uid: string, order: Order): Promise<void> {
+  if (!isVerifiedAdminSession()) {
+    return;
+  }
   const safeUid = sanitizeDocId(uid);
   const safeOrderId = sanitizeDocId(order.id);
   const path = `users/${safeUid}/orders/${safeOrderId}`;
@@ -394,6 +425,9 @@ export async function syncCommissionHistoryToFirestore(
   uid: string,
   entry: ConfirmedOrderRecord
 ): Promise<void> {
+  if (!isVerifiedAdminSession()) {
+    return;
+  }
   const safeUid = sanitizeDocId(uid);
   const safeHistoryId = sanitizeDocId(entry.id);
   const path = `users/${safeUid}/commissionHistory/${safeHistoryId}`;
@@ -454,6 +488,9 @@ export async function syncAccountSnapshotToFirestore(
     loginMethod?: 'google' | 'phone_linked';
   }
 ): Promise<void> {
+  if (!isVerifiedAdminSession()) {
+    return;
+  }
   await syncUserProfileToFirestore(uid, data.user, {
     loginMethod: data.loginMethod ?? 'google',
   });

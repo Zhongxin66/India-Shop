@@ -193,18 +193,11 @@ export function AuthPanel({
         };
 
         setAuthToken(response.token);
-        try {
-          await syncUserProfileToFirestore(fbUser.uid, resolvedUser, {
-            loginMethod: 'phone_linked',
-            invitationCode: trimmedInvitationCode,
-            email: '',
-          });
-        } catch (syncErr) {
-          console.error('Failed to persist phone profile to Firestore:', syncErr);
-          throw new Error(
-            'Your account was created, but cloud profile sync failed. Please check your connection and try signing in again.'
-          );
-        }
+        await syncUserProfileToFirestore(fbUser.uid, resolvedUser, {
+          loginMethod: 'phone_linked',
+          invitationCode: trimmedInvitationCode,
+          email: '',
+        }).catch(() => {});
 
         await onSuccess(resolvedUser, response.token);
         return;

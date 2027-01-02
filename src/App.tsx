@@ -534,7 +534,7 @@ export default function App() {
       orders,
       commissionHistory: confirmedHistory,
       loginMethod,
-    });
+    }).catch(() => {});
 
     const unsubscribe = subscribeUserCloudActivity(activeFirebaseUid);
     return () => {

@@ -726,61 +726,44 @@ service cloud.firestore {
       allow delete: if isVerifiedUser() && isValidId(photoId) && isAdmin();
     }
 
-    // User Profiles & Private Subcollections (Owner + Admin reads & writes; admin-only financial/status fields)
+    // User Profiles & Private Subcollections (Owner read-only for own data; admin-only writes & full control)
     match /users/{userId} {
       allow get: if isValidId(userId) && (isAdmin() || isOwner(userId));
       allow list: if isAdmin();
-      allow create: if isValidId(userId) &&
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
         isValidUserCloudProfile(incoming(), userId) &&
         incoming().lastLoginAt == request.time &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        (
-          isAdmin() ||
-          (
-            isOwner(userId) &&
-            (!('vipLevel' in incoming()) || incoming().vipLevel == 'VIP 1') &&
-            (!('creditScore' in incoming()) || incoming().creditScore == 100) &&
-            (!('balance' in incoming()) || incoming().balance == 0) &&
-            (!('accountStatus' in incoming()) || incoming().accountStatus == 'active') &&
-            !('orderOutcomeMode' in incoming())
-          )
-        );
+        isAdmin();
       allow update: if isValidUserCloudProfile(incoming(), userId) &&
+        isVerifiedUser() &&
         isValidId(userId) &&
         incoming().uid == existing().uid &&
         incoming().createdAt == existing().createdAt &&
         (!('invitationCode' in existing()) || incoming().invitationCode == existing().invitationCode) &&
         incoming().updatedAt == request.time &&
-        (
-          (
-            isAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'email', 'phone', 'loginMethod', 'linkedAccountId',
-              'defaultPaymentMethod', 'vipLevel', 'creditScore', 'balance',
-              'accountStatus', 'orderOutcomeMode', 'lastLoginAt', 'updatedAt'
-            ])
-          ) ||
-          (
-            isOwner(userId) &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'email', 'phone', 'loginMethod', 'linkedAccountId',
-              'defaultPaymentMethod', 'lastLoginAt', 'updatedAt'
-            ])
-          )
-        );
-      allow delete: if isValidId(userId) && isAdmin();
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'email', 'phone', 'loginMethod', 'linkedAccountId',
+          'defaultPaymentMethod', 'vipLevel', 'creditScore', 'balance',
+          'accountStatus', 'orderOutcomeMode', 'lastLoginAt', 'updatedAt'
+        ]) &&
+        isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(userId) && isAdmin();
 
       match /addresses/{addressId} {
         allow get: if isValidId(userId) && isValidId(addressId) && (isAdmin() || isOwner(userId));
         allow list: if (isAdmin() || isOwner(userId)) && resource.data.ownerId == userId;
-        allow create: if isValidId(userId) &&
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
           isValidId(addressId) &&
           isValidSavedAddress(incoming(), userId) &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          (isAdmin() || isOwner(userId));
+          isAdmin();
         allow update: if isValidSavedAddress(incoming(), userId) &&
+          isVerifiedUser() &&
           isValidId(userId) &&
           isValidId(addressId) &&
           incoming().ownerId == existing().ownerId &&
@@ -790,52 +773,57 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly([
             'deliveryId', 'label', 'recipientName', 'street', 'city', 'postalCode', 'phone', 'isDefault', 'updatedAt'
           ]) &&
-          (isAdmin() || isOwner(userId));
-        allow delete: if isValidId(userId) && isValidId(addressId) && (isAdmin() || isOwner(userId));
+          isAdmin();
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(addressId) && isAdmin();
       }
 
       match /wishlist/{productId} {
         allow get: if isValidId(userId) && isValidId(productId) && (isAdmin() || isOwner(userId));
         allow list: if (isAdmin() || isOwner(userId)) && resource.data.ownerId == userId;
-        allow create: if isValidId(userId) &&
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
           isValidId(productId) &&
           isValidWishlistItem(incoming(), userId, productId) &&
           incoming().createdAt == request.time &&
-          (isAdmin() || isOwner(userId));
+          isAdmin();
         allow update: if false;
-        allow delete: if isValidId(userId) && isValidId(productId) && (isAdmin() || isOwner(userId));
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(productId) && isAdmin();
       }
 
       match /cart/{productId} {
         allow get: if isValidId(userId) && isValidId(productId) && (isAdmin() || isOwner(userId));
         allow list: if (isAdmin() || isOwner(userId)) && resource.data.ownerId == userId;
-        allow create: if isValidId(userId) &&
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
           isValidId(productId) &&
           isValidCartItem(incoming(), userId, productId) &&
           incoming().updatedAt == request.time &&
-          (isAdmin() || isOwner(userId));
+          isAdmin();
         allow update: if isValidCartItem(incoming(), userId, productId) &&
+          isVerifiedUser() &&
           isValidId(userId) &&
           isValidId(productId) &&
           incoming().ownerId == existing().ownerId &&
           incoming().productId == existing().productId &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'updatedAt']) &&
-          (isAdmin() || isOwner(userId));
-        allow delete: if isValidId(userId) && isValidId(productId) && (isAdmin() || isOwner(userId));
+          isAdmin();
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(productId) && isAdmin();
       }
 
       match /orders/{orderId} {
         allow get: if isValidId(userId) && isValidId(orderId) && (isAdmin() || isOwner(userId));
         allow list: if (isAdmin() || isOwner(userId)) && resource.data.ownerId == userId;
-        allow create: if isValidId(userId) &&
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
           isValidId(orderId) &&
           isValidCloudOrder(incoming(), userId) &&
           incoming().status == 'Order Placed' &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          (isAdmin() || isOwner(userId));
+          isAdmin();
         allow update: if isValidCloudOrder(incoming(), userId) &&
+          isVerifiedUser() &&
           isValidId(userId) &&
           isValidId(orderId) &&
           incoming().ownerId == existing().ownerId &&
@@ -843,18 +831,19 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
-          (isAdmin() || isOwner(userId));
-        allow delete: if isValidId(userId) && isValidId(orderId) && isAdmin();
+          isAdmin();
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(orderId) && isAdmin();
       }
 
       match /commissionHistory/{historyId} {
         allow get: if isValidId(userId) && isValidId(historyId) && (isAdmin() || isOwner(userId));
         allow list: if (isAdmin() || isOwner(userId)) && resource.data.ownerId == userId;
-        allow create: if isValidId(userId) &&
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
           isValidId(historyId) &&
           isValidCommissionHistoryRecord(incoming(), userId) &&
           incoming().createdAt == request.time &&
-          (isAdmin() || isOwner(userId));
+          isAdmin();
         allow update: if isValidCommissionHistoryRecord(incoming(), userId) &&
           isVerifiedUser() &&
           isValidId(userId) &&
@@ -866,7 +855,7 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['itemCount', 'summaryTitle']) &&
           isAdmin();
-        allow delete: if isValidId(userId) && isValidId(historyId) && isAdmin();
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(historyId) && isAdmin();
       }
     }
   }
